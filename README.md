@@ -29,6 +29,7 @@ geoloc/
   geo.py            lat/lon <-> local east/north metres, haversine distance
   exif.py           read photos (JPEG/HEIC) and their EXIF metadata
   quality.py        sharpness (blur) and brightness measures
+  drive.py          find the shared GPS_Project folder on a mounted Drive
 scripts/
   quality_check.py  screen raw photos: missing GPS, blur, aspect, zoom
   build_dataset.py  raw photos -> dataset_root/{images, gt.csv, meta.csv}
@@ -103,13 +104,26 @@ data/dataset/
 └── skipped.csv   photos left out (no GPS fix, not 4:3, unreadable) and why
 ```
 
-On Colab, mount Drive first:
+On Colab, mount Drive first. `find_project_dir()` locates the shared `GPS_Project` folder wherever it sits in your Drive (your My Drive, a shortcut to it, or a Shared drive), so the same code works for every teammate:
 
 ```python
 from google.colab import drive
 drive.mount('/content/drive')
 !git clone https://github.com/RennenGal/DL_GPS.git && cd DL_GPS && pip install -r requirements.txt
-!cd DL_GPS && python scripts/build_dataset.py --raw "/content/drive/MyDrive/GPS_DATA" --out "/content/drive/MyDrive/GPS_dataset"
+import sys; sys.path.insert(0, "DL_GPS")
+from geoloc.drive import find_project_dir, project_paths
+p = project_paths(find_project_dir())
+!cd DL_GPS && python scripts/build_dataset.py --raw "{p['raw']}" --out "{p['dataset']}"
+```
+
+### Drive layout
+Everything on Drive lives in one shared folder. If it was shared with you, add a shortcut to it (Google Drive → right-click → Organize → Add shortcut → My Drive) so Colab can see it.
+
+```
+GPS_Project/
+├── GPS_DATA/       raw phone photos (blur_review/ inside holds photos set aside as blurry)
+├── GPS_qc/         quality-check reports
+└── GPS_dataset/    the built dataset (images/ + gt.csv)
 ```
 
 ### About the coordinates
