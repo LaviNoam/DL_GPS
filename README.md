@@ -42,7 +42,7 @@ notebooks/
   quality_check.ipynb    run the quality check on the Drive folder
   train_gps_colab.ipynb  split, train and compare the models (Google Colab)
   train_gps_local.ipynb  the same training on your own computer with an NVIDIA GPU
-results/            split.csv, validation summary, final test score (small files only)
+results/            split.csv, validation summary, blur decisions, final test score (small files only)
 predict.py          predict_gps(image) — the graded evaluation API
 tests/              unit tests
 ```
@@ -91,12 +91,14 @@ python scripts/quality_check.py --raw /path/to/GPS_DATA --report data/qc
 
 The script **rejects** photos with no GPS in their EXIF, photos that are blurry, photos that aren't 4:3 (the brief makes them invalid), and files it can't read. It **warns** about photos that used digital zoom or have a reported GPS error above 15 m.
 
-Blur score: in each tile of the photo, the script compares fine edge detail with the detail left after halving the resolution. It does this separately for horizontal and vertical edges.
-- Blur removes fine detail first, so a low ratio means the photo is blurry.
-- A large gap between the two directions means camera shake.
-- Comparing a photo with itself makes the score independent of the scene, so a plain wall or sky isn't mistaken for blur.
+Blur score: a sharp edge changes from dark to light within a few pixels, and blur spreads the same change over many. The script measures how steep the edges are, on a 640 px copy, which is close to the size the model sees.
+- It checks eight directions and keeps the worst one, because camera shake smears a photo in one direction only.
+- Light smoothing first removes the grain of night photos. The first version of this check mistook grain for sharp detail and let smeared night photos through.
+- Each edge is compared with the contrast around it, so dark photos and plain walls aren't mistaken for blur.
 
-Scores below 1.0 count as blurry. We calibrated the cut-offs by eye on full-resolution crops of our own photos.
+Scores below 1.0 count as blurry. We set the cut-off by eye on our own photos. Of the 160 photos we judged clearly smeared, the score finds 151 (the first version found 132). It also flags 59 of the 1,786 good ones (the first version flagged 161), so a person should still look at the flagged photos. These counts come from the same photos that we used to set the cut-off, so expect slightly worse on new ones.
+
+**Decisions by eye.** [`results/blur_decisions.csv`](results/blur_decisions.csv) lists the photos a person has already checked: `blurry` (left out), `light` (slightly blurry, usable) or `fine`. A decision always overrides the score, in the quality check, in `build_dataset.py` and in both training notebooks. To change one, edit the file.
 
 It writes:
 - `data/qc/qc_report.csv`: every photo's scores, flags and verdict.
@@ -105,7 +107,7 @@ It writes:
 To run the check directly on the Drive folder, open [`notebooks/quality_check.ipynb`](https://colab.research.google.com/github/RennenGal/DL_GPS/blob/main/notebooks/quality_check.ipynb) in Colab and choose Runtime → Run all.
 
 Nothing is ever deleted. Photos are only moved, keeping their sub-folders, and never onto an existing file:
-- `--blur-review` moves blurry photos into `GPS_DATA/blur_review/` for a person to check. Move any photo you want to keep back out. Photos still in `blur_review/` are skipped by later checks and left out of the dataset.
+- `--blur-review` moves blurry photos into `GPS_DATA/blur_review/` for a person to check. Move any photo you want to keep back out. Photos still in `blur_review/` are skipped by later checks and left out of the dataset. The training notebooks never measure an error on them; only experiment 13 trains on them.
 - `--quarantine /path/to/GPS_DATA_rejected` moves every other rejected photo (no GPS, not 4:3, unreadable) out of the folder.
 
 ### Building the dataset
@@ -120,7 +122,7 @@ data/dataset/
 ├── images/       upright RGB JPEGs, long side ≤ 1600 px (--max-side 0 keeps full size)
 ├── gt.csv        image_name, Latitude, Longitude
 ├── meta.csv      east/north metres, GPS accuracy, compass heading, time, phone model, ...
-└── skipped.csv   photos left out (no GPS fix, not 4:3, unreadable) and why
+└── skipped.csv   photos left out (no GPS fix, not 4:3, blurry, unreadable) and why
 ```
 
 On Colab, mount Drive first. `find_project_dir()` locates the shared `GPS_Project` folder wherever it sits in your Drive (your My Drive, a shortcut to it, or a Shared drive), so the same code works for every teammate:
@@ -175,9 +177,9 @@ image = np.array(photo.convert("RGB"))                     # (H, W, 3) uint8 RGB
 lat, lon = predict_gps(image)                              # np.float32 array of shape (2,)
 ```
 
-It averages the heat maps of three networks (experiment 12, one per random seed), trained on all photos outside the test set. A photo takes about 0.15 s on an RTX 4070 Laptop GPU and 2 s on a CPU, after loading.
+It averages the heat maps of three networks (experiment 12, one per random seed), trained on the photos outside the test set, without the blurry ones and those with an old GPS position. A photo takes about 0.15 s on an RTX 4070 Laptop GPU and 2 s on a CPU, after loading.
 
-**Check.** We ran `predict_gps` on the 462 original validation photos, each with networks that had not seen it. The mean error was 17.6 m, like in the training notebook (17.7 m). These photos come from walks the model partly knows. When a whole visit was left out of training, the mean error was 32.8 m, so expect more than 17.6 m on a new day. Photos reduced to 224–1600 px gave about the same error (99 photos).
+**Check.** We ran `predict_gps` on the 452 original validation photos, each with networks that had not seen it. The mean error was 17.4 m, like in the training notebook (17.5 m). These photos come from walks the model partly knows. When a whole visit was left out of training, the mean error was 33.1 m, so expect more than 17.4 m on a new day. Photos reduced to 224–1600 px gave about the same error (99 photos).
 
 🚧 A demo script for running inference on the train, validation and test images is still to come.
 
@@ -212,9 +214,11 @@ It starts the notebook again after a crash (up to 3 attempts) and writes `GPS_ru
 ### How it works
 **Split.** Campus is divided into 15 × 15 m squares. All photos of a square from one visit (one date, day or night) stay on the same side, whichever phone took them, because the team often photographed the same spot together. Same-visit photos within 5 m of a held-out photo are dropped from training. The split is balanced by area, day/night and phone: about 15% of the photos are a locked test set, and four folds take turns as validation data.
 
-**Experiments.** Average position, ResNet-50 + MLP, DINOv2 retrieval, DINOv2 + MLP, retrieval + learned residual, anchor regression, anchor regression + distance loss, DINOv3 + MLP trained with recoloured copies of the photos (colour, light, imitated night; never cropped or zoomed), the same without wrong GPS labels, its average with a heat-map model, a heat-map model alone with a wider target, and the same without the day-night direction in the features. The backbones are frozen, and features are computed once.
+**Experiments.** Average position, ResNet-50 + MLP, DINOv2 retrieval, DINOv2 + MLP, retrieval + learned residual, anchor regression, anchor regression + distance loss, DINOv3 + MLP trained with recoloured copies of the photos (colour, light, imitated night; never cropped or zoomed), the same without wrong GPS labels, its average with a heat-map model, a heat-map model alone with a wider target, the same without the day-night direction in the features, and the same trained on the blurry photos too. The backbones are frozen, and features are computed once.
 
-**Old GPS positions.** While walking, a phone sometimes keeps writing its previous position into new photos. Experiments 9 to 12 leave a photo out of training when its phone had repeated the same position for more than 5 seconds. The photos are not deleted, and validation and test keep all of theirs, so the experiments stay comparable.
+**Old GPS positions.** While walking, a phone sometimes keeps writing its previous position into new photos. Experiments 9 to 13 leave a photo out of training when its phone had repeated the same position for more than 5 seconds. The photos are not deleted, and validation and test keep all of theirs, so the experiments stay comparable.
+
+**Blurry photos.** Photos set aside as blurry are never used for validation or test. Experiment 13 checked whether they help in training. They didn't, so the model used by `predict_gps` never saw them. The `aside` column of `split.csv` marks them.
 
 **A new day.** The notebook also leaves out one whole visit at a time (one date, day or night) and measures the error on it. This is harder than the usual validation, and closer to a photo taken on a new day.
 
@@ -248,24 +252,25 @@ Reconnect and choose Run all again. Photos are saved every 64, features every 25
 The full report, with the split, every experiment and what changed: [`results/REPORT.md`](results/REPORT.md).
 
 <!-- results:start -->
-Validation results, settings `c2a5dd6d`, collected 2026-12-29. Errors are averaged over the 462 validation photos of all folds and every seed.
+Validation results, settings `d6d78f46`, collected 2026-12-30. Errors are averaged over the 452 validation photos of all folds and every seed.
 
 | Experiment | Mean (m) | Median (m) | 90th pct (m) | < 5 m | < 10 m | < 20 m | Seed std (m) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `10_dinov3_combined` | 18.1 | 15.9 | 31.6 | 7% | 26% | 65% | 0.1 |
-| `11_dinov3_wide_map` | 17.3 | 15.0 | 31.2 | 8% | 28% | 66% | 0.1 |
-| `12_dinov3_light_removed` | 17.7 | 14.8 | 32.3 | 8% | 27% | 65% | 0.2 |
-| `1_mean` | 46.9 | 41.4 | 88.3 | 4% | 6% | 28% | – |
-| `2_resnet_mlp` | 25.9 | 22.3 | 48.2 | 4% | 16% | 42% | 0.2 |
-| `3_retrieval` | 23.9 | 19.7 | 44.8 | 3% | 17% | 51% | – |
-| `4_dino_mlp` | 21.6 | 19.0 | 37.8 | 6% | 21% | 54% | 0.1 |
-| `5_retrieval_residual` | 26.2 | 22.8 | 49.1 | 5% | 16% | 42% | 0.1 |
-| `6_anchors` | 24.7 | 20.8 | 43.8 | 3% | 12% | 47% | 0.6 |
-| `7_anchors_spatial` | 23.8 | 20.1 | 41.8 | 3% | 13% | 50% | 0.3 |
-| `8_dinov3` | 19.6 | 16.6 | 36.5 | 6% | 21% | 63% | 0.2 |
-| `9_dinov3_fresh_gps` | 18.9 | 16.3 | 34.3 | 6% | 24% | 64% | 0.0 |
+| `10_dinov3_combined` | 18.0 | 15.8 | 30.8 | 7% | 26% | 65% | 0.2 |
+| `11_dinov3_wide_map` | 17.2 | 14.8 | 30.5 | 9% | 29% | 66% | 0.1 |
+| `12_dinov3_light_removed` | 17.5 | 14.8 | 31.2 | 9% | 27% | 68% | 0.1 |
+| `13_dinov3_blurry_too` | 17.4 | 14.5 | 31.8 | 8% | 28% | 66% | 0.0 |
+| `1_mean` | 46.9 | 41.3 | 88.1 | 5% | 6% | 28% | – |
+| `2_resnet_mlp` | 25.5 | 22.4 | 48.4 | 5% | 16% | 43% | 0.2 |
+| `3_retrieval` | 23.6 | 19.5 | 44.6 | 3% | 17% | 52% | – |
+| `4_dino_mlp` | 21.3 | 18.4 | 37.1 | 6% | 21% | 54% | 0.1 |
+| `5_retrieval_residual` | 25.6 | 22.4 | 48.0 | 4% | 16% | 44% | 0.2 |
+| `6_anchors` | 24.7 | 20.4 | 45.1 | 3% | 12% | 49% | 0.4 |
+| `7_anchors_spatial` | 23.3 | 19.8 | 42.0 | 3% | 14% | 51% | 0.2 |
+| `8_dinov3` | 19.4 | 16.8 | 36.4 | 6% | 22% | 62% | 0.4 |
+| `9_dinov3_fresh_gps` | 18.7 | 16.2 | 34.0 | 7% | 23% | 65% | 0.1 |
 
-Split: TEST 257, TRAIN 949, fold1 99, fold2 131, fold3 107, fold4 125 photos (see `results/split.csv`).
+Split: TEST 248, TRAIN 940, fold1 98, fold2 131, fold3 102, fold4 121, set aside 450 photos (see `results/split.csv`).
 
 Final test: not run yet.
 <!-- results:end -->
