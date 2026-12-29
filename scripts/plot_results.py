@@ -44,7 +44,7 @@ def main() -> None:
     new = t.experiment.str.split("_").str[0].astype(int) >= FIRST_NEW
 
     ax = plt.subplots(figsize=(9, 0.42 * len(t) + 1.2))[1]
-    for mask, color, label in ((~new, OLD, "First experiments (1-7)"), (new, NEW, "Improved version (8-10)")):
+    for mask, color, label in ((~new, OLD, "First experiments (1-7)"), (new, NEW, "Improved version (8 and later)")):
         ax.barh(t.experiment[mask], t["mean"][mask], height=0.62, color=color, label=label)
     ax.set_yticks(range(len(t)), t.experiment)  # keep the sorted order, best at the top
     finish(ax, "Mean validation error (lower is better)", "mean_error.png")

@@ -6,15 +6,15 @@ One technical log for all the model work so far: the data split, every experimen
 
 ## Before and after
 
-| | Best first experiment (`4_dino_mlp`) | Best now (`10_dinov3_combined`) |
+| | Best first experiment (`4_dino_mlp`) | Best now (`11_dinov3_wide_map`) |
 |---|---:|---:|
-| Mean error | 21.6 m | **18.1 m** |
-| Median error | 19.0 m | **15.9 m** |
-| 90th percentile | 37.8 m | **31.6 m** |
-| Within 10 m | 21% | **26%** |
-| Within 20 m | 54% | **65%** |
+| Mean error | 21.6 m | **17.3 m** |
+| Median error | 19.0 m | **15.0 m** |
+| 90th percentile | 37.8 m | **31.2 m** |
+| Within 10 m | 21% | **28%** |
+| Within 20 m | 54% | **66%** |
 
-The mean error fell by 3.5 m, 95% range 1.9 to 5.2 (bootstrap over whole blocks). It fell in all four folds, and in every area, time of day and phone:
+The mean error fell by 4.2 m, 95% range 2.4 to 6.1 (bootstrap over whole blocks). It fell in all four folds, and in every area, time of day and phone:
 
 ![Mean error by time of day, area and phone, before and after](error_by_group.png)
 
@@ -41,9 +41,10 @@ All experiments use the same split (`split.csv`), so they can be compared direct
 | 2 | The same notebook for a local NVIDIA GPU | 21.6 m | `623a94e` |
 | 3 | DINOv3 with changed copies of the photos, unattended training, private HTML report | 19.2 m, with crops | `6f10840` |
 | 4 | `results/` folder and `collect_results.py` | | `4500584`, `3d9d5d8` |
-| 5 | Crops removed, old GPS positions skipped, heat-map model added, tests for both notebooks | **18.1 m** | `ba23633`, `6b8bb4c` |
+| 5 | Crops removed, old GPS positions skipped, heat-map model added, tests for both notebooks | 18.1 m | `ba23633`, `6b8bb4c` |
+| 6 | Heat map with smaller cells and a much wider target, used alone | **17.3 m** | `32941d9` |
 
-The team's earlier run (`174a7a1c`) and the local run (`a3242f04`) agree on experiments 1–7 to within 0.05 m.
+The team's earlier run (`174a7a1c`) and the local run (`c2a5dd6d`) agree on experiments 1–7 to within 0.05 m.
 
 ## All experiments
 
@@ -58,7 +59,8 @@ The team's earlier run (`174a7a1c`) and the local run (`a3242f04`) agree on expe
 | `7_anchors_spatial` | Experiment 6 with a distance loss | 23.8 m |
 | `8_dinov3` | DINOv3-Large features and recoloured training copies | 19.6 m |
 | `9_dinov3_fresh_gps` | Experiment 8 without old GPS positions in training | 18.9 m |
-| `10_dinov3_combined` | Average of experiment 9 and a heat-map network | **18.1 m** |
+| `10_dinov3_combined` | Average of experiment 9 and a heat-map network | 18.1 m |
+| `11_dinov3_wide_map` | Heat-map network alone, with 6 m cells and a 30 m wide target | **17.3 m** |
 
 The other measures of every experiment are in `validation_summary.csv`.
 
@@ -71,9 +73,19 @@ Each row adds one change to the row above it.
 | `4_dino_mlp` | Starting point: DINOv2-Base features and a small network | 21.6 m |
 | `8_dinov3` | DINOv3-Large features, four recoloured copies of every training photo, dropout on the input | 19.6 m |
 | `9_dinov3_fresh_gps` | Photos with an old GPS position are left out of training | 18.9 m |
-| `10_dinov3_combined` | Averaged with a second network that scores a 12 m campus grid (heat map) | **18.1 m** |
+| `10_dinov3_combined` | Averaged with a second network that scores a 12 m campus grid (heat map) | 18.1 m |
+| `11_dinov3_wide_map` | Heat map alone: 6 m grid, and a 30 m wide target spot instead of 10 m | **17.3 m** |
 
-The last two steps are each close to the noise level on their own (−0.7 m, range −1.7 to +0.3, and −0.8 m, range −1.8 to 0.0). Together with the first step the gain is clear.
+Experiments 9, 10 and 11 are each close to the noise level on their own: −0.7 m (range −1.7 to +0.3), −0.8 m (range −1.8 to 0.0) and −0.7 m (range −1.5 to +0.1). Together with the first step the gain is clear. Experiment 11 is lower than experiment 10 in three of the four folds, by day and by night, and on every phone, but not in the far east of campus (26.4 m, before 25.5 m). It also needs one network instead of two.
+
+**Why a wide target.** The heat-map network gives every cell of the campus grid a score. With a 10 m target, a cell 20 m from the true position counted as almost completely wrong. With a 30 m target, nearby cells also get credit. The width is not a lucky value: every width from 20 to 40 m gave about the same gain. The cell size matters much less.
+
+| Mean error of the heat map alone, by target width | 10 m | 15 m | 20 m | 30 m | 40 m | 80 m |
+|---|---:|---:|---:|---:|---:|---:|
+| 12 m cells | 19.2 m | 18.3 m | 17.8 m | 17.5 m | 17.3 m | 17.8 m |
+| 6 m cells | 19.0 m | 17.9 m | 17.6 m | 17.4 m | 17.3 m | 17.7 m |
+
+This table comes from the faster training loop described under *Tried and left out*.
 
 **No crops.** An earlier version of experiment 8 also trained on random crops (19.2 m). A crop looks like digital zoom, which the photo rules don't allow, so it was removed. The copies now change only colour and light.
 
@@ -107,15 +119,23 @@ Measured on the same validation photos with a faster version of the training loo
 | Photos at higher resolution (480 × 640) | 18.1 m | 18.1 m |
 | Larger network (DINOv3-Huge+) | 18.0 m | 18.1 m |
 | Correcting old GPS positions instead of skipping them | 18.8 m | 18.8 m |
+| Averaging the wide heat map with the network of experiment 9 | 17.7 m | 17.4 m |
+| The same, with a weight that depends on how sure each model is | 17.4 m | 17.4 m |
+| Balanced sampling: photos from crowded areas and times are drawn less often | 17.2–17.3 m | 17.3 m |
+| Attention pooling: learning which parts of the photo matter, instead of averaging them | 17.4–17.5 m | 17.2 m |
+| Re-ranking similar photos by matching DINOv3 patches between them | 17.4–17.5 m | 17.4 m |
 
 - **Stronger losses** also made the largest 5% of the errors slightly larger. A likely reason is that some training labels are wrong, and these losses follow them more closely.
+- **Attention pooling** did learn to focus (on about 80 to 125 of the 192 patches), but it did not generalise better with about 900 training photos.
+- **Re-ranking** used DINOv3 features. A network made for matching photos was not tried.
 - **Correcting positions** first looked better (18.3 m). The gain disappeared once corrected photos within 5 m of a validation photo were removed, so it came from near-duplicates.
 
 ## Limits
 
-- The methods were chosen on the same validation photos that they are scored on, so 18.1 m may be slightly optimistic.
+- The methods were chosen on the same validation photos that they are scored on, so 17.3 m may be slightly optimistic. The gain of experiment 11 was repeated with other random seeds, but on the same photos.
+- The far east of campus is still the weakest area.
 - The error depends on having training photos nearby. When same-visit training photos within 10 m of a validation photo were removed, instead of 5 m, the error of experiment 9 rose from 18.8 to 21.1 m.
-- The local notebook was run in full on real photos (NVIDIA RTX 4070 Laptop, 23 minutes). The Colab notebook has the same training code, but the new experiments were tested there only with made-up data on a CPU.
+- The local notebook was run in full on real photos (NVIDIA RTX 4070 Laptop, 10 minutes). The Colab notebook has the same training code, but the new experiments were tested there only with made-up data on a CPU.
 
 ## Reproduce
 

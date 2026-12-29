@@ -203,9 +203,9 @@ It starts the notebook again after a crash (up to 3 attempts) and writes `GPS_ru
 ### How it works
 **Split.** Campus is divided into 15 × 15 m squares. All photos of a square from one visit (one date, day or night) stay on the same side, whichever phone took them, because the team often photographed the same spot together. Same-visit photos within 5 m of a held-out photo are dropped from training. The split is balanced by area, day/night and phone: about 15% of the photos are a locked test set, and four folds take turns as validation data.
 
-**Experiments.** Average position, ResNet-50 + MLP, DINOv2 retrieval, DINOv2 + MLP, retrieval + learned residual, anchor regression, anchor regression + distance loss, DINOv3 + MLP trained with recoloured copies of the photos (colour, light, imitated night; never cropped or zoomed), the same without wrong GPS labels, and its average with a heat-map model. The backbones are frozen, and features are computed once.
+**Experiments.** Average position, ResNet-50 + MLP, DINOv2 retrieval, DINOv2 + MLP, retrieval + learned residual, anchor regression, anchor regression + distance loss, DINOv3 + MLP trained with recoloured copies of the photos (colour, light, imitated night; never cropped or zoomed), the same without wrong GPS labels, its average with a heat-map model, and a heat-map model alone with a wider target. The backbones are frozen, and features are computed once.
 
-**Old GPS positions.** While walking, a phone sometimes keeps writing its previous position into new photos. Experiments 9 and 10 leave a photo out of training when its phone had repeated the same position for more than 5 seconds. The photos are not deleted, and validation and test keep all of theirs, so the experiments stay comparable.
+**Old GPS positions.** While walking, a phone sometimes keeps writing its previous position into new photos. Experiments 9 to 11 leave a photo out of training when its phone had repeated the same position for more than 5 seconds. The photos are not deleted, and validation and test keep all of theirs, so the experiments stay comparable.
 
 **Metrics.** Mean, median and 90th-percentile error in metres, the % of predictions within 5/10/20 m, and the mean error by day/night, area and phone.
 
@@ -235,11 +235,12 @@ Reconnect and choose Run all again. Photos are saved every 64, features every 25
 The full report, with the split, every experiment and what changed: [`results/REPORT.md`](results/REPORT.md).
 
 <!-- results:start -->
-Validation results, settings `a3242f04`, collected 2026-12-29. Errors are averaged over the 462 validation photos of all folds and every seed.
+Validation results, settings `c2a5dd6d`, collected 2026-12-29. Errors are averaged over the 462 validation photos of all folds and every seed.
 
 | Experiment | Mean (m) | Median (m) | 90th pct (m) | < 5 m | < 10 m | < 20 m | Seed std (m) |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | `10_dinov3_combined` | 18.1 | 15.9 | 31.6 | 7% | 26% | 65% | 0.1 |
+| `11_dinov3_wide_map` | 17.3 | 15.0 | 31.2 | 8% | 28% | 66% | 0.1 |
 | `1_mean` | 46.9 | 41.4 | 88.3 | 4% | 6% | 28% | – |
 | `2_resnet_mlp` | 25.9 | 22.3 | 48.2 | 4% | 16% | 42% | 0.2 |
 | `3_retrieval` | 23.9 | 19.7 | 44.8 | 3% | 17% | 51% | – |
