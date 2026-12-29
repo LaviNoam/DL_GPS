@@ -1,24 +1,68 @@
-# Model changes, 29 December 2026
+# Model report: from the first experiments to now
 
-A technical log for the team: what changed in the training code, what it did to the error, and what we tried and left out. The numbers are validation errors in metres on the same 462 photos and the same split as before (`split.csv`). The locked test set has not been used.
+One technical log for all the model work so far: the data split, every experiment, what changed in the code, and what we tried and left out. Errors are distances in metres on 462 validation photos. The locked test set has not been used. Last updated 29 December 2026.
 
 ![Mean error of every experiment](mean_error.png)
 
 ## Before and after
 
-| | Best before (`4_dino_mlp`) | Best now (`10_dinov3_combined`) |
+| | Best first experiment (`4_dino_mlp`) | Best now (`10_dinov3_combined`) |
 |---|---:|---:|
 | Mean error | 21.6 m | **18.1 m** |
 | Median error | 19.0 m | **15.9 m** |
 | 90th percentile | 37.8 m | **31.6 m** |
 | Within 10 m | 21% | **26%** |
 | Within 20 m | 54% | **65%** |
-| Day / night | 19.0 / 24.7 m | **15.8 / 20.9 m** |
-| Far east (weakest area) | 33.7 m | **25.5 m** |
 
-The difference is −3.5 m, 95% range −5.2 to −1.9 (bootstrap over whole blocks). It appears in all four folds.
+The mean error fell by 3.5 m, 95% range 1.9 to 5.2 (bootstrap over whole blocks). It fell in all four folds, and in every area, time of day and phone:
 
-## What changed
+![Mean error by time of day, area and phone, before and after](error_by_group.png)
+
+## Data split
+
+All experiments use the same split (`split.csv`), so they can be compared directly.
+
+| Part | Photos | Share | Day | Night | Galaxy S24 Ultra | iPhone 16 | iPhone 18 Pro |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Always in training | 949 | 57% | 684 | 265 | 455 | 296 | 198 |
+| Validation, 4 folds | 462 | 28% | 254 | 208 | 229 | 126 | 107 |
+| Test, locked | 257 | 15% | 169 | 88 | 124 | 75 | 58 |
+| **All** | **1,668** | | **1,107** | **561** | **808** | **497** | **363** |
+
+- Campus is divided into 15 × 15 m squares. Photos of a square from one visit (one date, day or night) always stay in the same part.
+- The four validation folds take turns. While one is measured, the other three join the training photos.
+- Same-visit photos within 5 m of a measured photo leave training, because they are almost the same picture.
+
+## The work, step by step
+
+| Step | What was added | Best mean error | Commits |
+|---|---|---:|---|
+| 1 | Training notebook for Colab: the split and experiments 1–7 | 21.6 m | `913356f` |
+| 2 | The same notebook for a local NVIDIA GPU | 21.6 m | `623a94e` |
+| 3 | DINOv3 with changed copies of the photos, unattended training, private HTML report | 19.2 m, with crops | `6f10840` |
+| 4 | `results/` folder and `collect_results.py` | | `4500584`, `3d9d5d8` |
+| 5 | Crops removed, old GPS positions skipped, heat-map model added, tests for both notebooks | **18.1 m** | `ba23633`, `6b8bb4c` |
+
+The team's earlier run (`174a7a1c`) and the local run (`a3242f04`) agree on experiments 1–7 to within 0.05 m.
+
+## All experiments
+
+| Experiment | How it predicts the position | Mean error |
+|---|---|---:|
+| `1_mean` | Always the average training position | 46.9 m |
+| `2_resnet_mlp` | ResNet-50 features and a small network | 25.9 m |
+| `3_retrieval` | Average position of the five most similar photos (DINOv2) | 23.9 m |
+| `4_dino_mlp` | DINOv2-Base features and a small network | 21.6 m |
+| `5_retrieval_residual` | Experiment 3 with a learned correction | 26.2 m |
+| `6_anchors` | Choice between 40 anchor points, with an offset | 24.7 m |
+| `7_anchors_spatial` | Experiment 6 with a distance loss | 23.8 m |
+| `8_dinov3` | DINOv3-Large features and recoloured training copies | 19.6 m |
+| `9_dinov3_fresh_gps` | Experiment 8 without old GPS positions in training | 18.9 m |
+| `10_dinov3_combined` | Average of experiment 9 and a heat-map network | **18.1 m** |
+
+The other measures of every experiment are in `validation_summary.csv`.
+
+## What made the difference
 
 Each row adds one change to the row above it.
 
@@ -79,5 +123,5 @@ Measured on the same validation photos with a faster version of the training loo
 python scripts/run_training.py --data ~/GPS_local       # trains everything
 python scripts/make_report.py --data ~/GPS_local        # private HTML report with maps and photos
 python scripts/collect_results.py --runs ~/GPS_local/GPS_runs   # updates this folder and the README table
-python scripts/plot_results.py                          # redraws mean_error.png
+python scripts/plot_results.py                          # redraws the two figures in this report
 ```

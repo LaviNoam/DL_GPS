@@ -34,7 +34,7 @@ scripts/
   quality_check.py  screen raw photos: missing GPS, blur, aspect, zoom
   build_dataset.py  raw photos -> dataset_root/{images, gt.csv, meta.csv}
   collect_results.py  copy a run's results from Drive into results/, update README
-  plot_results.py   draw results/mean_error.png from the validation summary
+  plot_results.py   draw the figures of results/REPORT.md from the validation summary
   run_training.py   run the local training notebook unattended and record the run
   make_report.py    one HTML page with the accuracy, data split and maps (private: contains photos)
 notebooks/
@@ -232,7 +232,7 @@ python scripts/collect_results.py --runs "G:/My Drive/GPS_Project/GPS_runs"
 Reconnect and choose Run all again. Photos are saved every 64, features every 256, and results after every run, so only the step in progress is repeated.
 
 ## Results
-What changed in the model and why: [`results/CHANGES.md`](results/CHANGES.md).
+The full report, with the split, every experiment and what changed: [`results/REPORT.md`](results/REPORT.md).
 
 <!-- results:start -->
 Validation results, settings `a3242f04`, collected 2026-12-29. Errors are averaged over the 462 validation photos of all folds and every seed.
