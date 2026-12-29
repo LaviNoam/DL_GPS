@@ -104,7 +104,8 @@ def collect(runs: Path, settings_id: str | None = None, results: Path = RESULTS,
         shutil.copyfile(runs / "split.csv", results / "split.csv")
         with open(runs / "split.csv", newline="", encoding="utf-8") as f:
             for r in csv.DictReader(f):
-                counts[r["fold"]] = counts.get(r["fold"], 0) + 1
+                part = "set aside" if r.get("aside") == "True" else r["fold"]
+                counts[part] = counts.get(part, 0) + 1
 
     final = None
     if (runs / "FINAL_TEST.json").exists():

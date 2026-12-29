@@ -1,4 +1,4 @@
-"""The trained model behind predict_gps: frozen DINOv3 features, then small heat-map networks (experiments 11 and 12).
+"""The trained model behind predict_gps: frozen DINOv3 features, then small heat-map networks (experiments 11 to 13).
 
 Preparing a photo and reading the heat map must stay exactly as in the training notebooks.
 tests/test_model.py compares the two.

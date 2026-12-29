@@ -1,14 +1,31 @@
 """Image-quality measures used to screen the raw photos."""
 from __future__ import annotations
 
+import csv
+from pathlib import Path
+
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
-ANALYSIS_LONG_SIDE = 1024  # score every photo at the same scale so scores compare
+ANALYSIS_LONG_SIDE = 1024  # sharpness and brightness: every photo at the same scale so scores compare
 
-# Calibrated by eye on our own photos (see README, "Quality check").
-DETAIL_RATIO_MIN = 0.45     # below this, fine detail is missing everywhere -> blurry
-DIRECTION_BALANCE_MIN = 0.70  # below this, detail is missing in one direction -> motion blur
+# The blur check looks at the photo at the size the model sees, so it judges what the model has to work with.
+BLUR_LONG_SIDE = 640
+TILE = 80                   # pixels
+MIN_TILE_CONTRAST = 25      # flatter tiles (sky, plain walls, darkness) are skipped
+EDGE_SHARPNESS_MIN = 0.16   # calibrated by eye on our own photos (see README, "Quality check")
+
+# Photos that were looked at one by one: name, decision. "blurry" photos are left out everywhere. "light" (slightly
+# blurry) and "fine" photos stay, whatever their score.
+DECISIONS_FILE = Path(__file__).resolve().parents[1] / "results" / "blur_decisions.csv"
+
+
+def load_decisions(path: str | Path = DECISIONS_FILE) -> dict[str, str]:
+    """{photo name: "blurry", "light" or "fine"} for the photos that were checked by eye."""
+    if not Path(path).exists():
+        return {}
+    with open(path, newline="", encoding="utf-8") as f:
+        return {r["name"]: r["decision"] for r in csv.DictReader(f)}
 
 
 def to_gray(image: Image.Image, long_side: int = ANALYSIS_LONG_SIDE) -> np.ndarray:
@@ -43,58 +60,44 @@ def sharpness(gray: np.ndarray, grid: int = 4, percentile: float = 90.0) -> dict
     }
 
 
-def blur_metrics(gray: np.ndarray, grid: int = 4, min_tile_energy: float = 20.0) -> dict:
-    """Content-independent blur measures.
+def _smooth(a: np.ndarray) -> np.ndarray:
+    """Gaussian blur with sigma 1: removes the grain of night photos, which would look like fine detail."""
+    k = np.exp(-np.arange(-4, 5) ** 2 / 2.0)
+    k /= k.sum()
+    for axis in (0, 1):
+        pad = np.pad(a, [(4, 4) if i == axis else (0, 0) for i in (0, 1)], mode="reflect")
+        n = a.shape[axis]
+        a = sum(w * np.take(pad, range(i, i + n), axis=axis) for i, w in enumerate(k))
+    return a
 
-    For each tile we compare edge energy at full resolution with edge energy
-    after 2x downsampling, separately for horizontal and vertical edges. In a
-    sharp photo the fine scale keeps a good share of the coarse-scale energy,
-    whatever the scene. Blur removes fine detail first, so the ratio drops:
 
-    detail_ratio       fine/coarse ratio in the weaker direction (median over
-                       tiles). Low = blur of any kind.
-    direction_balance  weaker/stronger direction ratio. Low = detail lost in
-                       one direction only, which is camera shake / motion blur.
-    blur_score         min(detail_ratio / DETAIL_RATIO_MIN,
-                           direction_balance / DIRECTION_BALANCE_MIN).
-                       Below 1.0 the photo counts as blurry.
+def blur_metrics(image: Image.Image) -> dict:
+    """How sharp the edges are in the photo's worst direction.
 
-    Flat tiles (sky, plain walls) carry no edges, so they are skipped.
+    A sharp edge changes from dark to light within a few pixels. Blur spreads the same change over many pixels, and
+    camera shake does it in one direction only. For every tile and each of eight directions we divide the steepest
+    change of brightness by the full dark-to-light range nearby. This doesn't depend on how bright the photo is.
+
+    edge_sharpness  the 75th percentile over the tiles, in the direction where it is lowest
+    blur_score      edge_sharpness / EDGE_SHARPNESS_MIN. Below 1.0 the photo counts as blurry.
+    textured_tiles  tiles with enough contrast to judge. If there are none, the scores are NaN.
     """
-    h2, w2 = (gray.shape[0] // 2) * 2, (gray.shape[1] // 2) * 2
-    g = gray[:h2, :w2]
-    coarse = (g[0::2, 0::2] + g[1::2, 0::2] + g[0::2, 1::2] + g[1::2, 1::2]) / 4.0
+    g = _smooth(to_gray(image, BLUR_LONG_SIDE))
+    grey = Image.fromarray(g.clip(0, 255).round().astype(np.uint8))
+    span = np.asarray(grey.filter(ImageFilter.MaxFilter(9)), float) - np.asarray(grey.filter(ImageFilter.MinFilter(9)), float)
+    p = np.pad(g, 1, mode="reflect")
+    row, col = p[:-2] + 2 * p[1:-1] + p[2:], p[:, :-2] + 2 * p[:, 1:-1] + p[:, 2:]
+    dx, dy = (row[:, 2:] - row[:, :-2]) / 8, (col[2:] - col[:-2]) / 8  # Sobel
 
-    def edge_energy(a):
-        return (np.diff(a, axis=1) ** 2).mean(), (np.diff(a, axis=0) ** 2).mean()
-
-    weak, strong = [], []
-    H, W = g.shape
-    for i in range(grid):
-        for j in range(grid):
-            fine_t = g[i * H // grid:(i + 1) * H // grid, j * W // grid:(j + 1) * W // grid]
-            coarse_t = coarse[i * H // grid // 2:(i + 1) * H // grid // 2,
-                              j * W // grid // 2:(j + 1) * W // grid // 2]
-            fx, fy = edge_energy(fine_t)
-            cx, cy = edge_energy(coarse_t)
-            if cx + cy < min_tile_energy:
-                continue
-            rx, ry = fx / max(cx, 1e-9), fy / max(cy, 1e-9)
-            weak.append(min(rx, ry))
-            strong.append(max(rx, ry))
-
-    if not weak:  # nothing but flat tiles: can't judge blur
-        return {"detail_ratio": float("nan"), "direction_balance": float("nan"),
-                "blur_score": float("nan"), "textured_tiles": 0}
-
-    detail = float(np.median(weak))
-    balance = float(detail / max(np.median(strong), 1e-9))
-    return {
-        "detail_ratio": detail,
-        "direction_balance": balance,
-        "blur_score": min(detail / DETAIL_RATIO_MIN, balance / DIRECTION_BALANCE_MIN),
-        "textured_tiles": len(weak),
-    }
+    tiles = [np.s_[y : y + TILE, x : x + TILE]
+             for y in range(0, g.shape[0] - TILE + 1, TILE) for x in range(0, g.shape[1] - TILE + 1, TILE)]
+    tiles = [t for t in tiles if span[t].max() >= MIN_TILE_CONTRAST]
+    if not tiles:
+        return {"edge_sharpness": float("nan"), "blur_score": float("nan"), "textured_tiles": 0}
+    worst = min(
+        np.percentile([np.percentile(slope[t], 99.5) / span[t].max() for t in tiles], 75)
+        for slope in (np.abs(np.cos(a) * dx + np.sin(a) * dy) for a in np.arange(8) * np.pi / 8))
+    return {"edge_sharpness": float(worst), "blur_score": float(worst / EDGE_SHARPNESS_MIN), "textured_tiles": len(tiles)}
 
 
 def brightness(gray: np.ndarray) -> float:

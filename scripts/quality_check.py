@@ -2,7 +2,9 @@
 
 Checks every photo for:
   no_gps        no GPS position in the EXIF            -> rejected
-  blurry        blur score below --blur-threshold (1.0) -> rejected
+  blurry        blur score below --blur-threshold (1.0) -> rejected.
+                Photos listed in --decisions were already checked by eye,
+                and that decision is used instead of the score.
   unreadable    file can't be opened                    -> rejected
   not_4_3       aspect ratio isn't 4:3 (brief: invalid) -> rejected
   zoomed        digital zoom was used                   (warning)
@@ -37,7 +39,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from geoloc.exif import is_four_by_three, read_photo  # noqa: E402
-from geoloc.quality import blur_metrics, brightness, sharpness, to_gray  # noqa: E402
+from geoloc.quality import DECISIONS_FILE, blur_metrics, brightness, load_decisions, sharpness, to_gray  # noqa: E402
 from scripts.build_dataset import find_photos  # noqa: E402
 
 BLUR_REVIEW_DIR = "blur_review"
@@ -49,13 +51,13 @@ except ImportError:  # pragma: no cover
         return x
 
 REJECT_FLAGS = {"no_gps", "blurry", "unreadable", "not_4_3"}
-COLUMNS = ["source_path", "verdict", "flags", "blur_score", "detail_ratio",
-           "direction_balance", "sharpness", "sharpness_global",
+COLUMNS = ["source_path", "verdict", "flags", "blur_score", "edge_sharpness",
+           "blur_decision", "sharpness", "sharpness_global",
            "brightness", "lat", "lon", "h_accuracy_m", "phone", "width", "height", "thumb"]
 
 
 def check_photo(path: Path, blur_threshold: float, max_gps_error: float,
-                thumbs_dir: Path | None, index: int) -> dict:
+                thumbs_dir: Path | None, index: int, decision: str = "") -> dict:
     row = {"source_path": str(path)}
     try:
         image, meta = read_photo(path)
@@ -65,11 +67,11 @@ def check_photo(path: Path, blur_threshold: float, max_gps_error: float,
 
     gray = to_gray(image)
     scores = sharpness(gray)
-    blur = blur_metrics(gray)
+    blur = blur_metrics(image)
     flags = []
     if not meta.has_gps:
         flags.append("no_gps")
-    if blur["blur_score"] < blur_threshold:  # NaN (no texture at all) is not flagged
+    if decision == "blurry" or (not decision and blur["blur_score"] < blur_threshold):  # NaN is not flagged
         flags.append("blurry")
     if not is_four_by_three(meta.width, meta.height):
         flags.append("not_4_3")
@@ -89,8 +91,8 @@ def check_photo(path: Path, blur_threshold: float, max_gps_error: float,
         verdict="reject" if REJECT_FLAGS.intersection(flags) else ("warn" if flags else "ok"),
         flags=";".join(flags),
         blur_score=round(blur["blur_score"], 3),
-        detail_ratio=round(blur["detail_ratio"], 3),
-        direction_balance=round(blur["direction_balance"], 3),
+        edge_sharpness=round(blur["edge_sharpness"], 3),
+        blur_decision=decision,
         sharpness=round(scores["sharpness"], 1),
         sharpness_global=round(scores["sharpness_global"], 1),
         brightness=round(brightness(gray), 1),
@@ -178,13 +180,13 @@ def quarantine(rows: list[dict], raw_roots: list[Path], dest: Path) -> int:
 
 def run(raw: list[Path], report: Path, blur_threshold: float, max_gps_error: float,
         quarantine_dir: Path | None = None, thumbnails: bool = True,
-        blur_review: bool = False) -> list[dict]:
+        blur_review: bool = False, decisions: dict[str, str] | None = None) -> list[dict]:
     report.mkdir(parents=True, exist_ok=True)
     thumbs_dir = report / "thumbs" if thumbnails else None
     if thumbs_dir:
         thumbs_dir.mkdir(exist_ok=True)
 
-    rows = [check_photo(p, blur_threshold, max_gps_error, thumbs_dir, i)
+    rows = [check_photo(p, blur_threshold, max_gps_error, thumbs_dir, i, (decisions or {}).get(p.name, ""))
             for i, p in enumerate(tqdm(find_photos(raw), desc="checking"))]
 
     if blur_review:
@@ -227,6 +229,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--blur-threshold", type=float, default=1.0,
                     help="photos whose blur score is below this are rejected as blurry "
                          "(check review.html and adjust)")
+    ap.add_argument("--decisions", type=Path, default=DECISIONS_FILE,
+                    help="photos already checked by eye (name, decision); these override the blur score")
     ap.add_argument("--max-gps-error", type=float, default=15.0,
                     help="warn when the phone's own GPS error estimate exceeds this (m)")
     ap.add_argument("--blur-review", action="store_true",
@@ -237,7 +241,7 @@ def main(argv: list[str] | None = None) -> None:
     args = ap.parse_args(argv)
 
     rows = run(args.raw, args.report, args.blur_threshold, args.max_gps_error,
-               args.quarantine, not args.no_thumbnails, args.blur_review)
+               args.quarantine, not args.no_thumbnails, args.blur_review, load_decisions(args.decisions))
     print(summarise(rows))
     print(f"report: {args.report / 'qc_report.csv'}")
     if not args.no_thumbnails:

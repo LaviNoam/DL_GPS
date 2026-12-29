@@ -39,6 +39,34 @@ def test_age_of_a_repeated_position(name):
     assert space["seconds_since_gps_update"]().tolist() == [12, 0, 4, 0, 0, 1]
 
 
+@pytest.mark.parametrize("name", NAMES)
+def test_which_photos_may_train(name):
+    """Set-aside (blurry) photos join only on request, and never next to a held-out photo or inside the test set."""
+    rows = [  # part of its block, set aside, east (m), seconds, visit
+        ("fold1", False, 0, 0, "day 1"),       # 0 held out
+        ("TRAIN", False, 3, 300, "day 1"),     # 1 same visit, within 5 m of photo 0
+        ("TRAIN", False, 50, 10, "day 1"),     # 2 an ordinary training photo
+        ("TEST", False, 90, 900, "day 1"),     # 3 locked
+        ("fold1", True, 1, 500, "day 1"),      # 4 blurry, in the held-out block
+        ("TEST", True, 91, 950, "day 1"),      # 5 blurry, in a test block
+        ("TRAIN", True, 30, 40, "day 1"),      # 6 blurry, taken 40 s after photo 0
+        ("TRAIN", True, 30, 400, "day 1"),     # 7 blurry, fine for training
+        ("TRAIN", True, 1, 90000, "day 2"),    # 8 the same place on another visit
+    ]
+    home, aside, east, seconds, visit = (np.array(c, dtype=object) for c in zip(*rows))
+    aside = aside.astype(bool)
+    space = {
+        "np": np, "home": home, "ASIDE": aside, "visit": visit, "BUFFER_M": 5, "RETAKE_S": 60,
+        "fold": np.where(aside, "ASIDE", home),
+        "EN": np.stack([east.astype(float), np.zeros(len(rows))], 1),
+        "when": pd.Series(pd.Timestamp("2026-12-15 10:00") + pd.to_timedelta(seconds.astype(int), unit="s")),
+    }
+    exec(functions(name)["train_indices"], space)
+    assert space["train_indices"]("fold1").tolist() == [2]
+    assert space["train_indices"]("fold1", aside=True).tolist() == [2, 7, 8]
+    assert 5 not in space["train_indices"]("TEST", aside=True)
+
+
 def constants(name: str) -> dict[str, str]:
     """Every top-level setting written in capitals, such as CELL_M, with its value as source text."""
     found = {}
@@ -55,7 +83,8 @@ def constants(name: str) -> dict[str, str]:
 def test_both_notebooks_use_the_same_settings():
     colab, local = (constants(n) for n in NAMES)
     for k in ["BUFFER_M", "SEEDS", "EPOCHS", "N_COPIES", "COPY_SHARE", "INPUT_DROPOUT", "MAX_GPS_AGE_S", "CELL_M", "HEAT_M",
-              "WIDE_CELL_M", "WIDE_HEAT_M", "METHODS", "FRESH_ONLY", "LIGHT_REMOVED", "UNSEEN", "FINAL_EXPERIMENT"]:
+              "WIDE_CELL_M", "WIDE_HEAT_M", "RETAKE_S", "METHODS", "FRESH_ONLY", "LIGHT_REMOVED", "WITH_ASIDE", "UNSEEN",
+              "FINAL_EXPERIMENT"]:
         assert colab[k] == local[k], f"{k} differs between the notebooks"
 
 
