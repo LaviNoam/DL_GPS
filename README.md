@@ -35,7 +35,8 @@ scripts/
   build_dataset.py  raw photos -> dataset_root/{images, gt.csv, meta.csv}
 notebooks/
   quality_check.ipynb    run the quality check on the Drive folder
-  train_gps_colab.ipynb  split, train and compare the models
+  train_gps_colab.ipynb  split, train and compare the models (Google Colab)
+  train_gps_local.ipynb  the same training on your own computer with an NVIDIA GPU
 predict.py          predict_gps(image) — the graded evaluation API
 tests/              unit tests
 ```
@@ -166,8 +167,26 @@ lat, lon = predict_gps(image)                              # np.float32 array of
 🚧 `predict_gps` validates its input and output, but it needs trained weights. Until training lands it raises `NotImplementedError`. A demo script for running inference on the train, validation and test images will be added along with the model.
 
 ## Training and evaluation
+There are two versions of the training notebook. The split, models and training settings are the same, so choose by where you want to run:
+
+| | [`train_gps_colab.ipynb`](notebooks/train_gps_colab.ipynb) | [`train_gps_local.ipynb`](notebooks/train_gps_local.ipynb) |
+|---|---|---|
+| Runs on | Google Colab, T4 GPU | your computer, NVIDIA GPU |
+| Photos | read from the shared Drive folder | `GPS_DATA` downloaded to `~/GPS_local/GPS_DATA` |
+| Results | shared `GPS_Project/GPS_runs/` | `~/GPS_local/GPS_runs/`, on that computer only |
+| Also has | | time left, `status.txt`, learning curves, saved models |
+
+If you change the training code in one, change it in the other too. Small differences between the two are expected, because GPUs round differently.
+
+### On Google Colab
 Open [`notebooks/train_gps_colab.ipynb`](https://colab.research.google.com/github/RennenGal/DL_GPS/blob/main/notebooks/train_gps_colab.ipynb) in Colab, choose a T4 GPU, then Runtime → Run all. It reads the original photos from `GPS_DATA/` directly, never changes them, and saves everything to `GPS_Project/GPS_runs/`. Only one person should run it at a time.
 
+### On your own computer
+1. Install PyTorch with CUDA from [pytorch.org](https://pytorch.org/get-started/locally/), then `pip install -r requirements.txt jupyterlab ipywidgets`.
+2. Download `GPS_DATA` from Drive to `GPS_local/GPS_DATA` in your home folder. Keep it outside the repository: our photos must not be published.
+3. Run `jupyter lab notebooks/train_gps_local.ipynb` and choose Run → Run All Cells. If it stops, do the same again and it continues from the last saved step.
+
+### How it works
 **Split.** Campus is divided into 15 × 15 m squares. All photos of a square from one visit (one date, day or night) stay on the same side, whichever phone took them, because the team often photographed the same spot together. Same-visit photos within 5 m of a held-out photo are dropped from training. The split is balanced by area, day/night and phone: about 15% of the photos are a locked test set, and four folds take turns as validation data.
 
 **Experiments.** Average position, ResNet-50 + MLP, DINOv2 retrieval, DINOv2 + MLP, retrieval + learned residual, anchor regression, and anchor regression + distance loss. The backbones are frozen, and features are computed once.
