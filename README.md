@@ -34,6 +34,7 @@ scripts/
   quality_check.py  screen raw photos: missing GPS, blur, aspect, zoom
   build_dataset.py  raw photos -> dataset_root/{images, gt.csv, meta.csv}
   collect_results.py  copy a run's results from Drive into results/, update README
+  plot_results.py   draw results/mean_error.png from the validation summary
   run_training.py   run the local training notebook unattended and record the run
   make_report.py    one HTML page with the accuracy, data split and maps (private: contains photos)
 notebooks/
@@ -202,7 +203,9 @@ It starts the notebook again after a crash (up to 3 attempts) and writes `GPS_ru
 ### How it works
 **Split.** Campus is divided into 15 × 15 m squares. All photos of a square from one visit (one date, day or night) stay on the same side, whichever phone took them, because the team often photographed the same spot together. Same-visit photos within 5 m of a held-out photo are dropped from training. The split is balanced by area, day/night and phone: about 15% of the photos are a locked test set, and four folds take turns as validation data.
 
-**Experiments.** Average position, ResNet-50 + MLP, DINOv2 retrieval, DINOv2 + MLP, retrieval + learned residual, anchor regression, anchor regression + distance loss, and DINOv3 + MLP trained with changed copies of the photos (crops, colours, imitated night). The backbones are frozen, and features are computed once.
+**Experiments.** Average position, ResNet-50 + MLP, DINOv2 retrieval, DINOv2 + MLP, retrieval + learned residual, anchor regression, anchor regression + distance loss, DINOv3 + MLP trained with recoloured copies of the photos (colour, light, imitated night; never cropped or zoomed), the same without wrong GPS labels, and its average with a heat-map model. The backbones are frozen, and features are computed once.
+
+**Old GPS positions.** While walking, a phone sometimes keeps writing its previous position into new photos. Experiments 9 and 10 leave a photo out of training when its phone had repeated the same position for more than 5 seconds. The photos are not deleted, and validation and test keep all of theirs, so the experiments stay comparable.
 
 **Metrics.** Mean, median and 90th-percentile error in metres, the % of predictions within 5/10/20 m, and the mean error by day/night, area and phone.
 
@@ -229,18 +232,23 @@ python scripts/collect_results.py --runs "G:/My Drive/GPS_Project/GPS_runs"
 Reconnect and choose Run all again. Photos are saved every 64, features every 256, and results after every run, so only the step in progress is repeated.
 
 ## Results
+What changed in the model and why: [`results/CHANGES.md`](results/CHANGES.md).
+
 <!-- results:start -->
-Validation results, settings `174a7a1c`, collected 2026-12-29. Errors are averaged over the 462 validation photos of all folds and every seed.
+Validation results, settings `a3242f04`, collected 2026-12-29. Errors are averaged over the 462 validation photos of all folds and every seed.
 
 | Experiment | Mean (m) | Median (m) | 90th pct (m) | < 5 m | < 10 m | < 20 m | Seed std (m) |
 |---|---:|---:|---:|---:|---:|---:|---:|
+| `10_dinov3_combined` | 18.1 | 15.9 | 31.6 | 7% | 26% | 65% | 0.1 |
 | `1_mean` | 46.9 | 41.4 | 88.3 | 4% | 6% | 28% | – |
-| `2_resnet_mlp` | 25.9 | 22.5 | 48.5 | 4% | 16% | 42% | 0.2 |
+| `2_resnet_mlp` | 25.9 | 22.3 | 48.2 | 4% | 16% | 42% | 0.2 |
 | `3_retrieval` | 23.9 | 19.7 | 44.8 | 3% | 17% | 51% | – |
-| `4_dino_mlp` | 21.6 | 18.9 | 37.7 | 6% | 20% | 53% | 0.1 |
-| `5_retrieval_residual` | 26.2 | 22.9 | 49.6 | 5% | 16% | 43% | 0.0 |
-| `6_anchors` | 24.7 | 20.8 | 43.9 | 3% | 12% | 47% | 0.6 |
-| `7_anchors_spatial` | 23.8 | 20.1 | 42.0 | 3% | 12% | 50% | 0.3 |
+| `4_dino_mlp` | 21.6 | 19.0 | 37.8 | 6% | 21% | 54% | 0.1 |
+| `5_retrieval_residual` | 26.2 | 22.8 | 49.1 | 5% | 16% | 42% | 0.1 |
+| `6_anchors` | 24.7 | 20.8 | 43.8 | 3% | 12% | 47% | 0.6 |
+| `7_anchors_spatial` | 23.8 | 20.1 | 41.8 | 3% | 13% | 50% | 0.3 |
+| `8_dinov3` | 19.6 | 16.6 | 36.5 | 6% | 21% | 63% | 0.2 |
+| `9_dinov3_fresh_gps` | 18.9 | 16.3 | 34.3 | 6% | 24% | 64% | 0.0 |
 
 Split: TEST 257, TRAIN 949, fold1 99, fold2 131, fold3 107, fold4 125 photos (see `results/split.csv`).
 

@@ -1,12 +1,13 @@
 # results/
 
-Small result files from the training notebook, copied here from `GPS_Project/GPS_runs/` on Drive by `scripts/collect_results.py`. Don't edit them by hand.
+Small result files from the training notebook, copied here from `GPS_Project/GPS_runs/` on Drive by `scripts/collect_results.py`. Don't edit them by hand, except `CHANGES.md`.
 
 | File | What it is |
 |---|---|
 | `split.csv` | Every photo's role: `TEST`, `fold1`–`fold4` (validation) or `TRAIN`, plus its block, visit, phone and time. This is the exact split behind the numbers. |
 | `validation_summary.csv` | Validation error per experiment (mean, median, 90th percentile, % within 5/10/20 m, seed std), and the mean error by day/night, area and phone. |
 | `final_test.json` | The one-time final test score of the chosen experiment. Appears only after the notebook's step 7 has been run. |
+| `CHANGES.md` | What changed in the model, its effect, and what was tried and left out. Written by hand. |
 | `*.png` | Figures for the README and report (maps, error plots), if we add them. |
 
 Photos, features, per-run predictions and model weights stay on Drive and are never committed.
