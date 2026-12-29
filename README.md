@@ -175,9 +175,9 @@ image = np.array(photo.convert("RGB"))                     # (H, W, 3) uint8 RGB
 lat, lon = predict_gps(image)                              # np.float32 array of shape (2,)
 ```
 
-It averages the heat maps of three networks (experiment 11, one per random seed), trained on all photos outside the test set. A photo takes about 0.15 s on an RTX 4070 Laptop GPU and 2 s on a CPU, after loading.
+It averages the heat maps of three networks (experiment 12, one per random seed), trained on all photos outside the test set. A photo takes about 0.15 s on an RTX 4070 Laptop GPU and 2 s on a CPU, after loading.
 
-**Check.** We ran `predict_gps` on the 462 original validation photos, each with networks that had not seen it. The mean error was 17.3 m, the same as in the training notebook. Photos reduced to 224–1600 px gave about the same error (99 photos).
+**Check.** We ran `predict_gps` on the 462 original validation photos, each with networks that had not seen it. The mean error was 17.6 m, like in the training notebook (17.7 m). These photos come from walks the model partly knows. When a whole visit was left out of training, the mean error was 32.8 m, so expect more than 17.6 m on a new day. Photos reduced to 224–1600 px gave about the same error (99 photos).
 
 🚧 A demo script for running inference on the train, validation and test images is still to come.
 
@@ -212,9 +212,11 @@ It starts the notebook again after a crash (up to 3 attempts) and writes `GPS_ru
 ### How it works
 **Split.** Campus is divided into 15 × 15 m squares. All photos of a square from one visit (one date, day or night) stay on the same side, whichever phone took them, because the team often photographed the same spot together. Same-visit photos within 5 m of a held-out photo are dropped from training. The split is balanced by area, day/night and phone: about 15% of the photos are a locked test set, and four folds take turns as validation data.
 
-**Experiments.** Average position, ResNet-50 + MLP, DINOv2 retrieval, DINOv2 + MLP, retrieval + learned residual, anchor regression, anchor regression + distance loss, DINOv3 + MLP trained with recoloured copies of the photos (colour, light, imitated night; never cropped or zoomed), the same without wrong GPS labels, its average with a heat-map model, and a heat-map model alone with a wider target. The backbones are frozen, and features are computed once.
+**Experiments.** Average position, ResNet-50 + MLP, DINOv2 retrieval, DINOv2 + MLP, retrieval + learned residual, anchor regression, anchor regression + distance loss, DINOv3 + MLP trained with recoloured copies of the photos (colour, light, imitated night; never cropped or zoomed), the same without wrong GPS labels, its average with a heat-map model, a heat-map model alone with a wider target, and the same without the day-night direction in the features. The backbones are frozen, and features are computed once.
 
-**Old GPS positions.** While walking, a phone sometimes keeps writing its previous position into new photos. Experiments 9 to 11 leave a photo out of training when its phone had repeated the same position for more than 5 seconds. The photos are not deleted, and validation and test keep all of theirs, so the experiments stay comparable.
+**Old GPS positions.** While walking, a phone sometimes keeps writing its previous position into new photos. Experiments 9 to 12 leave a photo out of training when its phone had repeated the same position for more than 5 seconds. The photos are not deleted, and validation and test keep all of theirs, so the experiments stay comparable.
+
+**A new day.** The notebook also leaves out one whole visit at a time (one date, day or night) and measures the error on it. This is harder than the usual validation, and closer to a photo taken on a new day.
 
 **Metrics.** Mean, median and 90th-percentile error in metres, the % of predictions within 5/10/20 m, and the mean error by day/night, area and phone.
 
@@ -228,6 +230,7 @@ It starts the notebook again after a crash (up to 3 attempts) and writes `GPS_ru
 | `features/*.npz` | DINOv2 / ResNet-50 features | no: large, and recomputed if missing |
 | `results/*.json` | one file per run (experiment, fold, seed) with every photo's prediction | no |
 | `gps_model.pt` | the model for `predict_gps`, without photo names or positions | no: model weights stay out of git |
+| `unseen_visit_<id>.csv` | the errors on visits left out of training | no |
 | `split.csv` | each photo's role: test, fold 1–4 or train | yes, as `results/split.csv` |
 | `summary_<id>.csv` | the validation results table | yes, as `results/validation_summary.csv` |
 | `FINAL_TEST.json` | the one-time final test score | yes (summary only), as `results/final_test.json` |
@@ -251,6 +254,7 @@ Validation results, settings `c2a5dd6d`, collected 2026-12-29. Errors are averag
 |---|---:|---:|---:|---:|---:|---:|---:|
 | `10_dinov3_combined` | 18.1 | 15.9 | 31.6 | 7% | 26% | 65% | 0.1 |
 | `11_dinov3_wide_map` | 17.3 | 15.0 | 31.2 | 8% | 28% | 66% | 0.1 |
+| `12_dinov3_light_removed` | 17.7 | 14.8 | 32.3 | 8% | 27% | 65% | 0.2 |
 | `1_mean` | 46.9 | 41.4 | 88.3 | 4% | 6% | 28% | – |
 | `2_resnet_mlp` | 25.9 | 22.3 | 48.2 | 4% | 16% | 42% | 0.2 |
 | `3_retrieval` | 23.9 | 19.7 | 44.8 | 3% | 17% | 51% | – |
