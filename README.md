@@ -56,23 +56,12 @@ On Colab, skip the venv and just run `pip install -r requirements.txt`.
 
 ### Working on the code (teammates)
 One-time setup on each computer:
-1. **Get access.** The repository is private. Accept the collaborator invitation GitHub sends you by email (or open github.com/RennenGal/DL_GPS/invitations).
+1. **Get push access.** Anyone can clone the repository, but pushing needs collaborator access. Accept the invitation GitHub sends you by email (or open github.com/RennenGal/DL_GPS/invitations).
 2. **Install** [Git](https://git-scm.com/downloads), Python 3.10+ and [Claude Code](https://claude.com/claude-code).
 3. **Sign in to GitHub from Git.** On Windows, Git includes Git Credential Manager: the first `git clone` or `git push` opens a browser window to sign in. On macOS or Linux, install the [GitHub CLI](https://cli.github.com) and run `gh auth login`; it also lets Claude open pull requests.
 4. **Clone** the repository and set it up as in [Setup](#setup).
 
 Claude Code reads [`CLAUDE.md`](CLAUDE.md) automatically. It holds the team rules: work on a branch named `<name>/<topic>`, run the tests, push and open a pull request into `main`, and never commit photos, data, weights or course PDFs. A typical request to Claude: *"pull main, make a branch for the kNN baseline, …, then commit, push and open a PR"*.
-
-### Colab and the private repository
-The notebooks download this repository's code when they start. Because the repository is private, Colab needs a GitHub token. Each person sets this up once:
-
-1. **Create a read-only token.**
-   - Repository owner: GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token. Under Repository access choose *Only select repositories* → `DL_GPS`. Under Permissions set *Contents* to *Read-only*. Pick an expiry after the project deadline.
-   - Collaborators: fine-grained tokens usually can't reach a repository owned by someone else's personal account. Use **Tokens (classic)** with the `repo` scope and a short expiry, or ask the owner for their read-only token.
-2. **Save it in Colab.** In any notebook, click the key icon (Secrets) in the left bar → Add new secret. Name it `GITHUB_TOKEN`, paste the token as the value, and switch on *Notebook access*. Colab keeps secrets with your Google account, so you only do this once.
-3. Run the notebook. If the token is missing, the first code cell stops with a message saying so.
-
-Never paste a token into a notebook cell or commit it.
 
 ## Data
 
