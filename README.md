@@ -3,7 +3,7 @@
 Predict where on campus a photo was taken, as GPS latitude and longitude, from that single photo.
 Final project for *Introduction to Deep Learning* (BGU).
 
-> **Status:** work in progress. The data pipeline and the evaluation API wrapper exist; models, training and evaluation are being built. The sections below say which parts are done (✅) and which are planned (🚧).
+> **Status:** work in progress. The data pipeline, the evaluation API wrapper and a notebook that compares the first models exist; the final model is not trained yet. The sections below say which parts are done (✅) and which are planned (🚧).
 
 ## Approach
 
@@ -33,6 +33,9 @@ geoloc/
 scripts/
   quality_check.py  screen raw photos: missing GPS, blur, aspect, zoom
   build_dataset.py  raw photos -> dataset_root/{images, gt.csv, meta.csv}
+notebooks/
+  quality_check.ipynb    run the quality check on the Drive folder
+  train_gps_colab.ipynb  split, train and compare the models
 predict.py          predict_gps(image) — the graded evaluation API
 tests/              unit tests
 ```
@@ -132,8 +135,17 @@ Everything on Drive lives in one shared folder. If it was shared with you, add a
 GPS_Project/
 ├── GPS_DATA/       raw phone photos (blur_review/ inside holds photos set aside as blurry)
 ├── GPS_qc/         quality-check reports
-└── GPS_dataset/    the built dataset (images/ + gt.csv)
+├── GPS_dataset/    the built dataset (images/ + gt.csv)
+└── GPS_runs/       everything the training notebook saves
+    ├── photos/          small copies of the photos, in groups of 64
+    ├── features/        saved DINOv2 and ResNet features
+    ├── split.csv        which photos are in training, validation and test
+    ├── results/         one file per finished run (predictions and errors)
+    ├── summary_*.csv    comparison tables
+    └── FINAL_TEST.json  final test score (written once)
 ```
+
+Don't delete or rename anything in `GPS_runs/` while experiments are running: the notebook uses these files to continue after Colab disconnects.
 
 ### About the coordinates
 **Latitude** is the angle north (+) or south (−) of the equator. **Longitude** is the angle east (+) or west (−) of the Greenwich meridian. Our campus is at roughly 31.26° N, 34.80° E.
@@ -154,10 +166,18 @@ lat, lon = predict_gps(image)                              # np.float32 array of
 🚧 `predict_gps` validates its input and output, but it needs trained weights. Until training lands it raises `NotImplementedError`. A demo script for running inference on the train, validation and test images will be added along with the model.
 
 ## Training and evaluation
-🚧 Coming next: leak-free splits (burst shots stay in one split), training scripts, and evaluation. Evaluation will report mean and median error in metres, the % of predictions within 5/10/20 m, breakdowns by phone and by day vs night, and interactive maps of true vs predicted points.
+Open [`notebooks/train_gps_colab.ipynb`](https://colab.research.google.com/github/RennenGal/DL_GPS/blob/main/notebooks/train_gps_colab.ipynb) in Colab, choose a T4 GPU, then Runtime → Run all. It reads the original photos from `GPS_DATA/` directly, never changes them, and saves everything to `GPS_Project/GPS_runs/`. Only one person should run it at a time.
 
-### Colab tips
-Colab sessions time out. The training scripts will therefore cache backbone features to Drive, save a checkpoint every epoch, and support resuming an interrupted run.
+**Split.** Campus is divided into 15 × 15 m squares. All photos of a square from one visit (one date, day or night) stay on the same side, whichever phone took them, because the team often photographed the same spot together. Same-visit photos within 5 m of a held-out photo are dropped from training. The split is balanced by area, day/night and phone: about 15% of the photos are a locked test set, and four folds take turns as validation data.
+
+**Experiments.** Average position, ResNet-50 + MLP, DINOv2 retrieval, DINOv2 + MLP, retrieval + learned residual, anchor regression, and anchor regression + distance loss. The backbones are frozen, and features are computed once.
+
+**Metrics.** Mean, median and 90th-percentile error in metres, the % of predictions within 5/10/20 m, and the mean error by day/night, area and phone.
+
+🚧 Still to come: saving the final model, `predict_gps` weights, and interactive maps of true vs predicted points.
+
+### If Colab disconnects
+Reconnect and choose Run all again. Photos are saved every 64, features every 256, and results after every run, so only the step in progress is repeated.
 
 ## Tests
 ```bash
