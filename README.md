@@ -51,6 +51,15 @@ pip install -r requirements.txt
 
 On Colab, skip the venv and just run `pip install -r requirements.txt`.
 
+### Working on the code (teammates)
+One-time setup on each computer:
+1. **Get access.** The repository is private. Accept the collaborator invitation GitHub sends you by email (or open github.com/RennenGal/DL_GPS/invitations).
+2. **Install** [Git](https://git-scm.com/downloads), Python 3.10+ and [Claude Code](https://claude.com/claude-code).
+3. **Sign in to GitHub from Git.** On Windows, Git includes Git Credential Manager: the first `git clone` or `git push` opens a browser window to sign in. On macOS or Linux, install the [GitHub CLI](https://cli.github.com) and run `gh auth login`; it also lets Claude open pull requests.
+4. **Clone** the repository and set it up as in [Setup](#setup).
+
+Claude Code reads [`CLAUDE.md`](CLAUDE.md) automatically. It holds the team rules: work on a branch named `<name>/<topic>`, run the tests, push and open a pull request into `main`, and never commit photos, data, weights or course PDFs. A typical request to Claude: *"pull main, make a branch for the kNN baseline, …, then commit, push and open a PR"*.
+
 ## Data
 
 ### Collecting photos
@@ -61,7 +70,7 @@ These rules come from the project brief:
 - Inside the predefined area only. Cover daytime and nighttime (08:00–20:00).
 - Our raw photos are not shared with other teams.
 
-The raw photos are in our shared Google Drive folder `GPS_DATA`.
+The raw photos are in our shared Google Drive folder `GPS_Project/GPS_DATA` (see [Drive layout](#drive-layout)).
 
 ### Quality check
 Before building the dataset, screen the raw photos:
