@@ -33,6 +33,8 @@ geoloc/
 scripts/
   quality_check.py  screen raw photos: missing GPS, blur, aspect, zoom
   build_dataset.py  raw photos -> dataset_root/{images, gt.csv, meta.csv}
+  run_training.py   run the local training notebook unattended and record the run
+  make_report.py    one HTML page with the accuracy, data split and maps (private: contains photos)
 notebooks/
   quality_check.ipynb    run the quality check on the Drive folder
   train_gps_colab.ipynb  split, train and compare the models (Google Colab)
@@ -142,6 +144,7 @@ GPS_Project/
     ├── features/        saved DINOv2 and ResNet features
     ├── split.csv        which photos are in training, validation and test
     ├── results/         one file per finished run (predictions and errors)
+    ├── models/          the trained network of every run
     ├── summary_*.csv    comparison tables
     └── FINAL_TEST.json  final test score (written once)
 ```
@@ -174,7 +177,7 @@ There are two versions of the training notebook. The split, models and training 
 | Runs on | Google Colab, T4 GPU | your computer, NVIDIA GPU |
 | Photos | read from the shared Drive folder | `GPS_DATA` downloaded to `~/GPS_local/GPS_DATA` |
 | Results | shared `GPS_Project/GPS_runs/` | `~/GPS_local/GPS_runs/`, on that computer only |
-| Also has | | time left, `status.txt`, learning curves, saved models |
+| Also has | | time left, `status.txt`, learning curves, a report of every run |
 
 If you change the training code in one, change it in the other too. Small differences between the two are expected, because GPUs round differently.
 
@@ -186,10 +189,18 @@ Open [`notebooks/train_gps_colab.ipynb`](https://colab.research.google.com/githu
 2. Download `GPS_DATA` from Drive to `GPS_local/GPS_DATA` in your home folder. Keep it outside the repository: our photos must not be published.
 3. Run `jupyter lab notebooks/train_gps_local.ipynb` and choose Run → Run All Cells. If it stops, do the same again and it continues from the last saved step.
 
+To run without opening Jupyter, use this instead of step 3:
+
+```bash
+python scripts/run_training.py --data ~/GPS_local
+```
+
+It starts the notebook again after a crash (up to 3 attempts) and writes `GPS_runs/reports/<date_time>/`: `report.json` (state, errors and results table), `history.jsonl` (every step, with GPU memory use), the executed notebook, the summary table and the learning curves. `GPS_runs/status.txt` shows the current step.
+
 ### How it works
 **Split.** Campus is divided into 15 × 15 m squares. All photos of a square from one visit (one date, day or night) stay on the same side, whichever phone took them, because the team often photographed the same spot together. Same-visit photos within 5 m of a held-out photo are dropped from training. The split is balanced by area, day/night and phone: about 15% of the photos are a locked test set, and four folds take turns as validation data.
 
-**Experiments.** Average position, ResNet-50 + MLP, DINOv2 retrieval, DINOv2 + MLP, retrieval + learned residual, anchor regression, and anchor regression + distance loss. The backbones are frozen, and features are computed once.
+**Experiments.** Average position, ResNet-50 + MLP, DINOv2 retrieval, DINOv2 + MLP, retrieval + learned residual, anchor regression, anchor regression + distance loss, and DINOv3 + MLP trained with changed copies of the photos (crops, colours, imitated night). The backbones are frozen, and features are computed once.
 
 **Metrics.** Mean, median and 90th-percentile error in metres, the % of predictions within 5/10/20 m, and the mean error by day/night, area and phone.
 

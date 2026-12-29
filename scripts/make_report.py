@@ -1,0 +1,298 @@
+"""Build one readable HTML page from the saved training results: accuracy, data split and maps.
+
+Compares the first set of experiments (1-7) with the improved ones (8 and up), when they exist.
+Reads GPS_local/GPS_runs and writes GPS_runs/results_report.html. Nothing is trained, and the
+locked test photos are only counted, never scored.
+
+The page contains small copies of our photos and their positions: don't publish it.
+
+Usage:
+    python scripts/make_report.py --data /path/to/GPS_local
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import html
+import io
+import json
+import os
+import sys
+import time
+import zipfile
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from geoloc.geo import latlon_to_en  # noqa: E402
+
+FIRST_NEW = 8  # experiments numbered from here on are the improved version
+ZONES = {"1 far west": "מערב רחוק", "2 west": "מערב", "3 centre": "מרכז", "4 east": "מזרח", "5 far east": "מזרח רחוק"}
+esc = html.escape
+
+CSS = """
+:root{--bg:#f9f9f9;--card:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;--c1:#257de0;--c2:#f47230;--c3:#00b894;--good:#006c10;--line:rgba(11,11,11,.1)}
+@media(prefers-color-scheme:dark){:root{--bg:#0b0b0b;--card:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;--c1:#338ced;--c2:#e76624;--c3:#00a888;--good:#53c556;--line:rgba(255,255,255,.1)}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,sans-serif}
+main{max-width:1000px;margin:auto;padding:28px 16px 60px}h1{font-size:26px;margin:0}h2{font-size:19px;margin:36px 0 6px}
+p,.note{color:var(--ink2);margin:4px 0 12px;max-width:75ch}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin:10px 0;overflow-x:auto}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+.tile b{display:block;font-size:27px;font-weight:600;line-height:1.3}.tile span{color:var(--ink2);font-size:13px}.tile .up{color:var(--good)}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{padding:7px 10px;text-align:start;border-bottom:1px solid var(--grid);white-space:nowrap}
+th{color:var(--ink2);font-weight:500;font-size:13px}tr.best td{font-weight:600}.key{display:flex;gap:18px;flex-wrap:wrap;color:var(--ink2);font-size:13px;margin-bottom:6px}
+.key i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-inline-end:6px;vertical-align:-1px}svg{display:block;width:100%;height:auto;direction:ltr}svg text{fill:var(--ink2);font:12px system-ui,sans-serif}
+.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}.photos img{width:100%;border-radius:6px;display:block}.photos figure{margin:0;font-size:12px;color:var(--ink2)}.photos b{color:var(--ink);font-size:14px}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--card);padding:5px 9px;border-radius:6px;font-size:13px;display:none;z-index:9;max-width:300px}[data-t]:hover{opacity:.7}
+"""
+JS = """
+const tip=document.getElementById('tip');
+document.addEventListener('mousemove',e=>{const t=e.target.closest('[data-t]');if(!t){tip.style.display='none';return}
+tip.textContent=t.dataset.t;tip.style.display='block';tip.style.left=Math.min(e.clientX+12,innerWidth-tip.offsetWidth-8)+'px';tip.style.top=(e.clientY+14)+'px'});
+"""
+
+
+def load_photos(runs: Path) -> pd.DataFrame:
+    rows = []
+    for z in sorted((runs / "photos").glob("*.zip")):
+        with zipfile.ZipFile(z) as f:
+            rows += json.loads(f.read("meta.json"))
+    meta = pd.DataFrame(rows).drop_duplicates("name").set_index("name")
+    split = pd.read_csv(runs / "split.csv").set_index("name")
+    meta = meta.join(split[["fold", "block", "visit"]], how="inner")
+    en = latlon_to_en(meta.lat, meta.lon)
+    meta["east"], meta["north"] = en[:, 0], en[:, 1]
+    meta["period"] = np.where(meta.visit.str.endswith("night"), "לילה", "יום")
+    zone = pd.cut(meta.east, [-1e9, -80, -30, 20, 70, 1e9], labels=list(ZONES))
+    meta["zone"] = zone.astype(str).map(ZONES)
+    meta["part"] = np.where(meta.fold == "TEST", "Test", np.where(meta.fold == "TRAIN", "Train", "Validation"))
+    return meta
+
+
+def load_results(runs: Path, meta: pd.DataFrame) -> tuple[pd.DataFrame, str]:
+    """One row per experiment, seed and validation photo, from the most recent settings only."""
+    files = list((runs / "results").glob("*.json"))
+    if not files:
+        sys.exit(f"No results in {runs / 'results'}. Run scripts/run_training.py first.")
+    settings = max(files, key=lambda p: p.stat().st_mtime).stem.split("__")[-1]
+    parts = []
+    for f in files:
+        if f.stem.split("__")[-1] != settings:
+            continue
+        r = json.loads(f.read_text())
+        pred = np.array(r["pred"])
+        parts.append(pd.DataFrame({"experiment": r["experiment"], "seed": r["seed"], "name": r["names"],
+                                   "err": r["error_m"], "east": pred[:, 0], "north": pred[:, 1]}))
+    return pd.concat(parts, ignore_index=True), settings
+
+
+def number(experiment: str) -> int:
+    return int(experiment.split("_")[0])
+
+
+def summary(rows: pd.DataFrame) -> pd.DataFrame:
+    g = rows.groupby("experiment").err
+    t = pd.DataFrame({"mean": g.mean(), "median": g.median(), "p90": g.quantile(0.9),
+                      **{f"in{k}": g.apply(lambda x, k=k: 100 * (x < k).mean()) for k in (5, 10, 20)}})
+    return t.sort_values("mean")
+
+
+def table(head: list[str], body: list[list], best: int | None = None) -> str:
+    rows = "".join(f'<tr class="{"best" if i == best else ""}">' + "".join(f"<td>{c}</td>" for c in r) + "</tr>"
+                   for i, r in enumerate(body))
+    return "<table><thead><tr>" + "".join(f"<th>{h}</th>" for h in head) + f"</tr></thead><tbody>{rows}</tbody></table>"
+
+
+def key(items: list[tuple[str, str]]) -> str:
+    return '<div class="key">' + "".join(f'<span><i style="background:var({c})"></i><bdi>{esc(t)}</bdi></span>' for c, t in items) + "</div>"
+
+
+def bars(t: pd.DataFrame) -> str:
+    """Mean error of every experiment, as horizontal bars."""
+    h, left, width = 30, 210, 900
+    scale = (width - left - 70) / t["mean"].max()
+    out = [f'<svg viewBox="0 0 {width} {h * len(t) + 6}" role="img" aria-label="Mean error by experiment">']
+    for i, (name, r) in enumerate(t.iterrows()):
+        color, w, y = "--c2" if number(name) >= FIRST_NEW else "--c1", r["mean"] * scale, i * h + 5
+        out.append(f'<text x="{left - 10}" y="{y + 14}" text-anchor="end">{esc(name)}</text>'
+                   f'<path d="M{left} {y}h{w - 4:.1f}q4 0 4 4v12q0 4 -4 4h-{w - 4:.1f}z" fill="var({color})" '
+                   f'data-t="{esc(name)}: ממוצע {r["mean"]:.1f} מ׳, חציון {r["median"]:.1f} מ׳"/>'
+                   f'<text x="{left + w + 8:.1f}" y="{y + 14}">{r["mean"]:.1f} m</text>')
+    return "".join(out) + f'<line x1="{left}" y1="0" x2="{left}" y2="{h * len(t)}" stroke="var(--axis)"/></svg>'
+
+
+def curve(series: list[tuple[str, str, np.ndarray]]) -> str:
+    """Share of photos located within x metres."""
+    width, height, l, b, top, xmax = 900, 330, 48, 40, 12, 80
+    X = lambda v: l + v * (width - l - 16) / xmax  # noqa: E731
+    Y = lambda v: height - b - v * (height - b - top) / 100  # noqa: E731
+    out = [f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="Share of photos within a distance">']
+    for v in range(0, 101, 25):
+        out.append(f'<line x1="{l}" x2="{width - 16}" y1="{Y(v)}" y2="{Y(v)}" stroke="var(--grid)"/>'
+                   f'<text x="{l - 8}" y="{Y(v) + 4}" text-anchor="end">{v}%</text>')
+    for v in range(0, xmax + 1, 10):
+        out.append(f'<text x="{X(v)}" y="{height - 18}" text-anchor="middle">{v}</text>')
+    out.append(f'<text x="{(l + width) / 2}" y="{height - 2}" text-anchor="middle">error (metres)</text>')
+    grid = np.arange(0, xmax + 1)
+    for color, _, e in series:
+        pts = " ".join(f"{X(g):.1f},{Y(100 * (e <= g).mean()):.1f}" for g in grid)
+        out.append(f'<polyline points="{pts}" fill="none" stroke="var({color})" stroke-width="2" stroke-linejoin="round"/>')
+    for g in grid[::2]:
+        text = f"עד {g} מ׳: " + ", ".join(f"{n} {100 * (e <= g).mean():.0f}%" for _, n, e in series)
+        out.append(f'<rect x="{X(g) - 10:.1f}" y="{top}" width="20" height="{height - b - top}" fill="var(--ink)" '
+                   f'fill-opacity="0" data-t="{esc(text)}"/>')
+    return "".join(out) + "</svg>"
+
+
+def campus(meta: pd.DataFrame, layers: str) -> tuple[str, callable, callable]:
+    e0, e1, n0, n1 = meta.east.min() - 8, meta.east.max() + 8, meta.north.min() - 8, meta.north.max() + 8
+    s = 900 / (e1 - e0)
+    X, Y = (lambda v: (v - e0) * s), (lambda v: (n1 - v) * s)
+    y = (n1 - n0) * s - 10
+    bar = (f'<line x1="14" x2="{14 + 50 * s:.0f}" y1="{y:.0f}" y2="{y:.0f}" stroke="var(--ink2)" stroke-width="2"/>'
+           f'<text x="14" y="{y - 7:.0f}">50 m, north is up</text>')
+    return f'<svg viewBox="0 0 900 {(n1 - n0) * s:.0f}" role="img" aria-label="Campus map">{layers}{bar}</svg>', X, Y
+
+
+def split_map(meta: pd.DataFrame) -> str:
+    _, X, Y = campus(meta, "")
+    color = {"Train": "--c1", "Validation": "--c2", "Test": "--c3"}
+    dots = "".join(
+        f'<circle cx="{X(r.east):.1f}" cy="{Y(r.north):.1f}" r="4" fill="var({color[r.part]})" stroke="var(--card)" '
+        f'data-t="{esc(f"{r.Index}: {r.part}, {r.period}, {r.phone}")}"/>'
+        for p in ("Train", "Validation", "Test") for r in meta[meta.part == p].itertuples())
+    return campus(meta, dots)[0]
+
+
+def error_map(meta: pd.DataFrame, p: pd.DataFrame) -> str:
+    """A line from every true position to its predicted position."""
+    both = pd.concat([meta[["east", "north"]], p[["east", "north"]]])
+    _, X, Y = campus(both, "")
+    true = meta.loc[p.index]
+    lines = "".join(f'<line x1="{X(a):.1f}" y1="{Y(b):.1f}" x2="{X(c):.1f}" y2="{Y(d):.1f}" stroke="var(--axis)"/>'
+                    for a, b, c, d in zip(true.east, true.north, p.east, p.north))
+    dots = "".join(
+        f'<circle cx="{X(c):.1f}" cy="{Y(d):.1f}" r="4" fill="var(--c2)" stroke="var(--card)" data-t="{t}"/>'
+        f'<circle cx="{X(a):.1f}" cy="{Y(b):.1f}" r="4" fill="var(--c1)" stroke="var(--card)" data-t="{t}"/>'
+        for a, b, c, d, t in ((*v, esc(f"{n}: טעות של {e:.0f} מ׳"))
+                              for *v, n, e in zip(true.east, true.north, p.east, p.north, p.index, p.err)))
+    return campus(both, lines + dots)[0]
+
+
+def thumbnail(runs: Path, name: str) -> str:
+    from PIL import Image
+
+    path = runs / "work" / "images" / f"{name}.jpg"
+    if not path.exists():
+        return ""
+    im = Image.open(path)
+    im.thumbnail((300, 300))
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=75)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def gallery(runs: Path, meta: pd.DataFrame, p: pd.DataFrame) -> str:
+    return '<div class="photos">' + "".join(
+        f'<figure><img src="{thumbnail(runs, n)}" alt=""><b>{r.err:.0f} מ׳</b><br>{esc(meta.period[n])}, {esc(meta.zone[n])}<br>{esc(n)}</figure>'
+        for n, r in p.iterrows()) + "</div>"
+
+
+def build(runs: Path) -> str:
+    meta = load_photos(runs)
+    rows, settings = load_results(runs, meta)
+    t = summary(rows)
+    old = [e for e in t.index if number(e) < FIRST_NEW]
+    new = [e for e in t.index if number(e) >= FIRST_NEW]
+    best = {"קודם": old[0]} | ({"חדש": new[0]} if new else {})
+    final = best.get("חדש", best["קודם"])
+    # Errors are averaged over the seeds; the map shows the predictions of the first seed.
+    per_photo = {k: rows[rows.experiment == e].groupby("name").err.mean() for k, e in best.items()}
+    a, b = t.loc[best["קודם"]], t.loc[final]
+    pct = lambda v: f"{v:.0f}%"  # noqa: E731
+
+    def tile(label, value, before=""):
+        return f'<div class="tile"><span>{label}</span><b>{value}</b><span>{before}</span></div>'
+
+    was = (lambda v: f"בקוד הקודם: {v}") if new else (lambda v: "")
+    tiles = "".join([
+        tile("שגיאה ממוצעת", f"{b['mean']:.1f} מ׳", was(f"{a['mean']:.1f} מ׳")),
+        tile("שגיאה חציונית", f"{b['median']:.1f} מ׳", was(f"{a['median']:.1f} מ׳")),
+        tile("בתוך 10 מטר", pct(b["in10"]), was(pct(a["in10"]))),
+        tile("בתוך 20 מטר", pct(b["in20"]), was(pct(a["in20"])))])
+
+    head = ["ניסוי", "קוד", "ממוצע (מ׳)", "חציון (מ׳)", "אחוזון 90 (מ׳)", "בתוך 5 מ׳", "בתוך 10 מ׳", "בתוך 20 מ׳"]
+    body = [[f'<span dir="ltr">{esc(e)}</span>', "חדש" if e in new else "קודם", f"{r['mean']:.1f}", f"{r['median']:.1f}",
+             f"{r['p90']:.1f}", pct(r["in5"]), pct(r["in10"]), pct(r["in20"])] for e, r in t.iterrows()]
+
+    val = meta.loc[per_photo["קודם"].index]
+    groups = []
+    for title, column in (("זמן", "period"), ("אזור", "zone"), ("טלפון", "phone")):
+        for g, idx in val.groupby(column).groups.items():
+            means = {k: e.loc[idx].mean() for k, e in per_photo.items()}
+            line = [title, esc(str(g)), len(idx), *(f"{v:.1f}" for v in means.values())]
+            if new:
+                line.append(f'<span dir="ltr">{means["חדש"] - means["קודם"]:+.1f}</span>')
+            groups.append(line)
+    group_head = ["לפי", "קבוצה", "תמונות", *(f"{k} (מ׳)" for k in best), *(["שינוי (מ׳)"] if new else [])]
+
+    order = ["Train", *sorted(f for f in meta.fold.unique() if f.startswith("fold")), "TEST"]
+    phones = sorted(meta.phone.unique())
+    split = []
+    for f in [*order, None]:
+        m = meta if f is None else meta[meta.fold == ("TRAIN" if f == "Train" else f)]
+        label = {"Train": "Train קבוע", "TEST": "Test (נעול)", None: "סך הכול"}.get(f, f"Validation {f and f[-1]}")
+        split.append([label, len(m), f"{100 * len(m) / len(meta):.0f}%", (m.period == "יום").sum(), (m.period == "לילה").sum(),
+                      *((m.phone == p).sum() for p in phones)])
+    visits = pd.crosstab(meta.visit, meta.phone)
+    n_part = meta.part.value_counts()
+
+    first = rows[(rows.experiment == final) & (rows.seed == rows[rows.experiment == final].seed.min())].set_index("name")
+    worst, good = first.sort_values("err").iloc[::-1][:8], first.sort_values("err")[:4]
+    colors = {"קודם": "--c1", "חדש": "--c2"}
+    series = [(colors[k], f"{k}: \u2066{best[k]}\u2069", e.to_numpy()) for k, e in per_photo.items()]
+    legend = key([(c, n) for c, n, _ in series])
+    kinds = key([("--c1", "קוד קודם (ניסויים 1–7)")] + ([("--c2", f"קוד חדש (ניסוי {FIRST_NEW} ומעלה)")] if new else []))
+    test_note = ""
+    if (runs / "FINAL_TEST.json").exists():
+        s = json.loads((runs / "FINAL_TEST.json").read_text())["summary"]
+        test_note = f"<p>ה-test הסופי כבר הורץ: {esc(s['experiment'])}, שגיאה ממוצעת {s['mean']} מ׳ על {s['photos']} תמונות.</p>"
+
+    return f"""<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>דוח תוצאות: מיקום לפי תמונה</title><style>{CSS}</style></head><body><main>
+<h1>דוח תוצאות: מיקום לפי תמונה</h1>
+<p>{time.strftime("%d.%m.%Y %H:%M")} · {len(meta):,} תמונות · נמדד על {len(val)} תמונות validation · השיטה הטובה ביותר: <span dir="ltr">{esc(final)}</span></p>
+<div class="tiles">{tiles}</div>
+<p style="margin-top:10px">השגיאה היא המרחק במטרים בין המיקום שהמודל חזה למיקום שרשום בתמונה. נמוך יותר = טוב יותר. ה-test נעול ולא נמדד כאן.</p>{test_note}
+<h2>כל השיטות</h2><div class="card">{kinds}{bars(t)}</div><div class="card">{table(head, body, 0)}</div>
+<h2>כמה תמונות מאותרות בתוך כל מרחק</h2><p>ככל שהקו עולה מהר יותר, המודל מדויק יותר.</p><div class="card">{legend}{curve(series)}</div>
+<h2>איפה המודל חזק וחלש</h2><p>שגיאה ממוצעת של השיטה הטובה ביותר. בקבוצות עם מעט תמונות המספר פחות אמין.</p><div class="card">{table(group_head, groups)}</div>
+<h2>איך הנתונים חולקו</h2>
+<p>{'שני הקודים משתמשים בדיוק באותה חלוקה, ולכן ההשוואה ביניהם הוגנת. ' if new else ''}תמונות מאותו סיבוב (תאריך + יום/לילה) באותו ריבוע של 15 מטר תמיד נשארות יחד. ארבעת חלקי ה-validation מתחלפים: בכל פעם אחד נמדד, והאחרים מצטרפים ל-train.
+תמונות מאותו סיבוב במרחק של פחות מ-5 מטר מהתמונות הנמדדות יוצאות מה-train.</p>
+<div class="card">{table(["קבוצה", "תמונות", "אחוז", "יום", "לילה", *map(esc, phones)], split)}</div>
+<div class="card">{key([("--c1", f"Train ({n_part.get('Train', 0)})"), ("--c2", f"Validation ({n_part.get('Validation', 0)})"), ("--c3", f"Test ({n_part.get('Test', 0)})")])}{split_map(meta)}</div>
+<p>תמונות לפי סיבוב צילום וטלפון:</p>
+<div class="card">{table(["סיבוב", *map(esc, phones)], [[f'<span dir="ltr">{esc(v)}</span>', *r] for v, r in zip(visits.index, visits.values.tolist())])}</div>
+<h2>מיקום אמיתי מול מיקום חזוי</h2><p>כל קו מחבר תמונת validation אחת למקום שהמודל חזה. קו ארוך = טעות גדולה.</p>
+<div class="card">{key([("--c1", "מיקום אמיתי"), ("--c2", "מיקום חזוי")])}{error_map(meta, first)}</div>
+<h2>הטעויות הגדולות ביותר</h2><div class="card">{gallery(runs, meta, worst)}</div>
+<h2>התחזיות המדויקות ביותר</h2><div class="card">{gallery(runs, meta, good)}</div>
+<p>הגדרות ההרצה: <span dir="ltr">{esc(settings)}</span>. הדוח כולל תמונות ומיקומים של הצוות, ולכן אין לפרסם אותו.</p>
+</main><div id="tip"></div><script>{JS}</script></body></html>"""
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--data", type=Path, default=Path(os.environ.get("GPS_LOCAL", Path.home() / "GPS_local")),
+                    help="folder that holds GPS_runs")
+    runs = ap.parse_args(argv).data.resolve() / "GPS_runs"
+    out = runs / "results_report.html"
+    out.write_text(build(runs), encoding="utf-8")
+    print("Report:", out)
+
+
+if __name__ == "__main__":
+    main()
