@@ -200,7 +200,21 @@ Reconnect and choose Run all again. Photos are saved every 64, features every 25
 
 ## Results
 <!-- results:start -->
-No results yet. After a full run of the training notebook, run `scripts/collect_results.py` (see **Outputs** under [Training and evaluation](#training-and-evaluation)) to fill in this section.
+Validation results, settings `174a7a1c`, collected 2026-12-29. Errors are averaged over the 462 validation photos of all folds and every seed.
+
+| Experiment | Mean (m) | Median (m) | 90th pct (m) | < 5 m | < 10 m | < 20 m | Seed std (m) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `1_mean` | 46.9 | 41.4 | 88.3 | 4% | 6% | 28% | – |
+| `2_resnet_mlp` | 25.9 | 22.5 | 48.5 | 4% | 16% | 42% | 0.2 |
+| `3_retrieval` | 23.9 | 19.7 | 44.8 | 3% | 17% | 51% | – |
+| `4_dino_mlp` | 21.6 | 18.9 | 37.7 | 6% | 20% | 53% | 0.1 |
+| `5_retrieval_residual` | 26.2 | 22.9 | 49.6 | 5% | 16% | 43% | 0.0 |
+| `6_anchors` | 24.7 | 20.8 | 43.9 | 3% | 12% | 47% | 0.6 |
+| `7_anchors_spatial` | 23.8 | 20.1 | 42.0 | 3% | 12% | 50% | 0.3 |
+
+Split: TEST 257, TRAIN 949, fold1 99, fold2 131, fold3 107, fold4 125 photos (see `results/split.csv`).
+
+Final test: not run yet.
 <!-- results:end -->
 
 ## Tests
