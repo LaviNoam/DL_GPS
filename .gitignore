@@ -37,3 +37,6 @@ DL project*/
 *.heic
 *.HEIC
 *.png
+
+# ...except figures we make for the README and report
+!results/*.png

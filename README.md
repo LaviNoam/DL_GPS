@@ -33,9 +33,11 @@ geoloc/
 scripts/
   quality_check.py  screen raw photos: missing GPS, blur, aspect, zoom
   build_dataset.py  raw photos -> dataset_root/{images, gt.csv, meta.csv}
+  collect_results.py  copy a run's results from Drive into results/, update README
 notebooks/
   quality_check.ipynb    run the quality check on the Drive folder
   train_gps_colab.ipynb  split, train and compare the models
+results/            split.csv, validation summary, final test score (small files only)
 predict.py          predict_gps(image) — the graded evaluation API
 tests/              unit tests
 ```
@@ -176,8 +178,30 @@ Open [`notebooks/train_gps_colab.ipynb`](https://colab.research.google.com/githu
 
 🚧 Still to come: saving the final model, `predict_gps` weights, and interactive maps of true vs predicted points.
 
+**Outputs.** Everything the notebook saves goes to `GPS_Project/GPS_runs/` on Drive:
+
+| In `GPS_runs/` | What it is | In git? |
+|---|---|---|
+| `photos/*.zip` | small (640 px) copies of the photos | no: photos stay on Drive |
+| `features/*.npz` | DINOv2 / ResNet-50 features | no: large, and recomputed if missing |
+| `results/*.json` | one file per run (experiment, fold, seed) with every photo's prediction | no |
+| `split.csv` | each photo's role: test, fold 1–4 or train | yes, as `results/split.csv` |
+| `summary_<id>.csv` | the validation results table | yes, as `results/validation_summary.csv` |
+| `FINAL_TEST.json` | the one-time final test score | yes (summary only), as `results/final_test.json` |
+
+After a run, copy the last three into the repo and refresh the [Results](#results) table with one command. Point `--runs` at `GPS_runs`: the Google Drive for desktop path, or a folder you downloaded those files into.
+
+```bash
+python scripts/collect_results.py --runs "G:/My Drive/GPS_Project/GPS_runs"
+```
+
 ### If Colab disconnects
 Reconnect and choose Run all again. Photos are saved every 64, features every 256, and results after every run, so only the step in progress is repeated.
+
+## Results
+<!-- results:start -->
+No results yet. After a full run of the training notebook, run `scripts/collect_results.py` (see **Outputs** under [Training and evaluation](#training-and-evaluation)) to fill in this section.
+<!-- results:end -->
 
 ## Tests
 ```bash
