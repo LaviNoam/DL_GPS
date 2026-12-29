@@ -91,3 +91,28 @@ def test_features_and_map_centre_are_the_same_as_in_training(name, model_file):
     space = {"torch": torch, "w": w, "cells": CELLS, "est": w @ CELLS}
     exec("if True:" + lines.replace("return est", "pass"), space)
     assert torch.equal(gps.centre_of_map(w, CELLS), space["est"])
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_light_is_removed_as_in_training(name):
+    space = {"torch": torch, "F": torch.nn.functional}
+    for f in ("light_direction", "remove_light"):
+        exec(functions(name)[f], space)
+    x, night = torch.rand(40, 6), torch.arange(40) < 15
+    light = space["light_direction"](x, night)
+    clean = gps.remove_light(x, light)
+    assert torch.equal(clean, space["remove_light"](x, light))
+    assert torch.allclose(clean[night].mean(0), clean[~night].mean(0), atol=1e-6)  # day and night now look alike on average
+    assert not space["light_direction"](x, torch.ones(40, dtype=torch.bool)).any()  # only night photos: nothing to remove
+
+
+def test_model_file_with_a_light_direction(model_file, monkeypatch):
+    """The network answers cell 0 because of one feature direction, and its usual cell 2 once that direction is removed."""
+    image = np.full((40, 30, 3), 255, dtype=np.uint8)
+    saved = torch.load(model_file, weights_only=True)
+    seen = gps.GpsModel(model_file).features(gps.prepare(image)[None])[0]
+    direction = seen / seen.norm()
+    net = weights(2) | {"1.0.weight": direction.repeat(4, 1), "1.3.weight": torch.tensor([[100.0] * 4, [0.0] * 4, [0.0] * 4])}
+    for light, cell in ((None, 0), (direction, 2)):
+        torch.save({**saved, "networks": [net]} | ({} if light is None else {"light": light}), model_file)
+        assert np.allclose(gps.GpsModel(model_file).predict_en(image), CELLS[cell], atol=0.01)

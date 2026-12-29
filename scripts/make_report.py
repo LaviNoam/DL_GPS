@@ -200,6 +200,23 @@ def gallery(runs: Path, meta: pd.DataFrame, p: pd.DataFrame) -> str:
         for n, r in p.iterrows()) + "</div>"
 
 
+def unseen_visits(runs: Path, settings: str) -> str:
+    """Errors on visits that were left out of training, if the notebook measured them."""
+    path = runs / f"unseen_visit_{settings}.csv"
+    if not path.exists():
+        return ""
+    rows = pd.read_csv(path)
+    names = sorted(rows.experiment.unique(), key=number)
+    n = rows.groupby("visit").name.nunique()
+    means = rows.pivot_table(index="visit", columns="experiment", values="err")[names]
+    body = [[f'<span dir="ltr">{esc(v)}</span>', n[v], *(f"{x:.1f}" for x in r)] for v, r in means.iterrows()]
+    body.append(["כל התמונות", n.sum(), *(f"{rows[rows.experiment == e].err.mean():.1f}" for e in names)])
+    head = ["הסיבוב שהוצא", "תמונות", *(f'<span dir="ltr">{esc(e)}</span> (מ׳)' for e in names)]
+    return ("<h2>סיבוב צילום שהמודל לא ראה</h2><p>בכל פעם סיבוב שלם (תאריך, יום או לילה) יוצא מהאימון, והשגיאה נמדדת על התמונות שלו. "
+            "זה מבחן קשה יותר מה-validation הרגיל, וקרוב יותר לתמונה מיום חדש. תמונות ה-test לא נמדדות.</p>"
+            f'<div class="card">{table(head, body, len(body) - 1)}</div>')
+
+
 def build(runs: Path) -> str:
     meta = load_photos(runs)
     rows, settings = load_results(runs, meta)
@@ -269,6 +286,7 @@ def build(runs: Path) -> str:
 <h2>כל השיטות</h2><div class="card">{kinds}{bars(t)}</div><div class="card">{table(head, body, 0)}</div>
 <h2>כמה תמונות מאותרות בתוך כל מרחק</h2><p>ככל שהקו עולה מהר יותר, המודל מדויק יותר.</p><div class="card">{legend}{curve(series)}</div>
 <h2>איפה המודל חזק וחלש</h2><p>שגיאה ממוצעת של השיטה הטובה ביותר. בקבוצות עם מעט תמונות המספר פחות אמין.</p><div class="card">{table(group_head, groups)}</div>
+{unseen_visits(runs, settings)}
 <h2>איך הנתונים חולקו</h2>
 <p>{'שני הקודים משתמשים בדיוק באותה חלוקה, ולכן ההשוואה ביניהם הוגנת. ' if new else ''}תמונות מאותו סיבוב (תאריך + יום/לילה) באותו ריבוע של 15 מטר תמיד נשארות יחד. ארבעת חלקי ה-validation מתחלפים: בכל פעם אחד נמדד, והאחרים מצטרפים ל-train.
 תמונות מאותו סיבוב במרחק של פחות מ-5 מטר מהתמונות הנמדדות יוצאות מה-train.

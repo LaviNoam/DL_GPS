@@ -1,4 +1,4 @@
-"""The trained model behind predict_gps: frozen DINOv3 features, then small heat-map networks (experiment 11).
+"""The trained model behind predict_gps: frozen DINOv3 features, then small heat-map networks (experiments 11 and 12).
 
 Preparing a photo and reading the heat map must stay exactly as in the training notebooks.
 tests/test_model.py compares the two.
@@ -41,6 +41,11 @@ def centre_of_map(w: torch.Tensor, cells: torch.Tensor) -> torch.Tensor:
     return est
 
 
+def remove_light(x: torch.Tensor, light: torch.Tensor) -> torch.Tensor:
+    """Remove from every photo the part of its features that lies in the light direction (day to night)."""
+    return x - (x @ light)[..., None] * light
+
+
 class GpsModel:
     """Loads the file saved by step 8 of the training notebooks. The DINOv3 weights are downloaded on first use."""
 
@@ -48,6 +53,7 @@ class GpsModel:
         saved = torch.load(path, map_location="cpu", weights_only=True)
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self.mean, self.std, self.cells = (saved[k].to(self.device) for k in ("mean", "std", "cells"))
+        self.light = saved.get("light", torch.zeros(len(saved["mean"]))).to(self.device)  # experiment 11 has none
         self.networks = []
         for weights in saved["networks"]:  # one per random seed
             hidden, d_in = weights["1.0.weight"].shape
@@ -70,7 +76,7 @@ class GpsModel:
     @torch.no_grad()
     def predict_en(self, image: np.ndarray) -> tuple[float, float]:
         """Position in metres east and north of geo.ORIGIN."""
-        z = (self.features(prepare(image)[None]) - self.mean) / self.std
+        z = (remove_light(self.features(prepare(image)[None]), self.light) - self.mean) / self.std
         heat = torch.stack([net(z).softmax(1) for net in self.networks]).mean(0)  # average map of the networks
         east, north = centre_of_map(heat, self.cells)[0].tolist()
         return east, north

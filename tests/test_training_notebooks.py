@@ -55,7 +55,7 @@ def constants(name: str) -> dict[str, str]:
 def test_both_notebooks_use_the_same_settings():
     colab, local = (constants(n) for n in NAMES)
     for k in ["BUFFER_M", "SEEDS", "EPOCHS", "N_COPIES", "COPY_SHARE", "INPUT_DROPOUT", "MAX_GPS_AGE_S", "CELL_M", "HEAT_M",
-              "WIDE_CELL_M", "WIDE_HEAT_M", "METHODS", "FRESH_ONLY", "FINAL_EXPERIMENT"]:
+              "WIDE_CELL_M", "WIDE_HEAT_M", "METHODS", "FRESH_ONLY", "LIGHT_REMOVED", "UNSEEN", "FINAL_EXPERIMENT"]:
         assert colab[k] == local[k], f"{k} differs between the notebooks"
 
 
@@ -63,7 +63,7 @@ def test_both_notebooks_train_the_same_way():
     colab, local = (functions(n) for n in NAMES)
     same = ["assign_split", "train_indices", "seconds_since_gps_update", "load_view", "train_predict", "pick_copies",
             "dinov3_direct", "dinov3_heatmap", "dinov3_wide_map", "dinov3_combined", "direct_regression",
-            "anchor_regression"]
+            "anchor_regression", "light_direction", "remove_light"]
     for f in same:
         assert colab[f] == local[f], f"{f} differs between the notebooks"
 
