@@ -3,7 +3,7 @@
 Predict where on campus a photo was taken, as GPS latitude and longitude, from that single photo.
 Final project for *Introduction to Deep Learning* (BGU).
 
-> **Status:** work in progress. The data pipeline, the evaluation API wrapper and a notebook that compares the first models exist; the final model is not trained yet. The sections below say which parts are done (✅) and which are planned (🚧).
+> **Status:** work in progress. The data pipeline, the training notebooks and `predict_gps` work. The model will be trained again when we have more photos, and the final test has not been run yet. The sections below say which parts are done (✅) and which are planned (🚧).
 
 ## Approach
 
@@ -30,6 +30,7 @@ geoloc/
   exif.py           read photos (JPEG/HEIC) and their EXIF metadata
   quality.py        sharpness (blur) and brightness measures
   drive.py          find the shared GPS_Project folder on a mounted Drive
+  model.py          the trained model behind predict_gps
 scripts/
   quality_check.py  screen raw photos: missing GPS, blur, aspect, zoom
   build_dataset.py  raw photos -> dataset_root/{images, gt.csv, meta.csv}
@@ -148,6 +149,7 @@ GPS_Project/
     ├── split.csv        which photos are in training, validation and test
     ├── results/         one file per finished run (predictions and errors)
     ├── models/          the trained network of every run
+    ├── gps_model.pt     the model that predict_gps uses (copy it to checkpoints/)
     ├── summary_*.csv    comparison tables
     └── FINAL_TEST.json  final test score (written once)
 ```
@@ -161,16 +163,23 @@ Near that latitude, 0.00001° of latitude is about 1.11 m and 0.00001° of longi
 
 ## Inference
 
+`predict_gps` needs one file that is not in git: `gps_model.pt` (about 8 MB). Step 8 of the training notebook saves it in `GPS_runs/`. Copy it to `checkpoints/gps_model.pt` in this folder, or set the environment variable `GPS_MODEL` to its path. The DINOv3 weights (about 1.2 GB) are downloaded from Hugging Face on the first call, so that call needs internet.
+
 ```python
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 from predict import predict_gps
 
-image = np.array(Image.open("photo.jpg").convert("RGB"))  # (H, W, 3) uint8 RGB
+photo = ImageOps.exif_transpose(Image.open("photo.jpg"))   # turns phone photos upright
+image = np.array(photo.convert("RGB"))                     # (H, W, 3) uint8 RGB
 lat, lon = predict_gps(image)                              # np.float32 array of shape (2,)
 ```
 
-🚧 `predict_gps` validates its input and output, but it needs trained weights. Until training lands it raises `NotImplementedError`. A demo script for running inference on the train, validation and test images will be added along with the model.
+It averages the heat maps of three networks (experiment 11, one per random seed), trained on all photos outside the test set. A photo takes about 0.15 s on an RTX 4070 Laptop GPU and 2 s on a CPU, after loading.
+
+**Check.** We ran `predict_gps` on the 462 original validation photos, each with networks that had not seen it. The mean error was 17.3 m, the same as in the training notebook. Photos reduced to 224–1600 px gave about the same error (99 photos).
+
+🚧 A demo script for running inference on the train, validation and test images is still to come.
 
 ## Training and evaluation
 There are two versions of the training notebook. The split, models and training settings are the same, so choose by where you want to run:
@@ -209,7 +218,7 @@ It starts the notebook again after a crash (up to 3 attempts) and writes `GPS_ru
 
 **Metrics.** Mean, median and 90th-percentile error in metres, the % of predictions within 5/10/20 m, and the mean error by day/night, area and phone.
 
-🚧 Still to come: saving the final model, `predict_gps` weights, and interactive maps of true vs predicted points.
+🚧 Still to come: interactive maps of true vs predicted points.
 
 **Outputs.** Everything the notebook saves goes to `GPS_Project/GPS_runs/` on Drive:
 
@@ -218,6 +227,7 @@ It starts the notebook again after a crash (up to 3 attempts) and writes `GPS_ru
 | `photos/*.zip` | small (640 px) copies of the photos | no: photos stay on Drive |
 | `features/*.npz` | DINOv2 / ResNet-50 features | no: large, and recomputed if missing |
 | `results/*.json` | one file per run (experiment, fold, seed) with every photo's prediction | no |
+| `gps_model.pt` | the model for `predict_gps`, without photo names or positions | no: model weights stay out of git |
 | `split.csv` | each photo's role: test, fold 1–4 or train | yes, as `results/split.csv` |
 | `summary_<id>.csv` | the validation results table | yes, as `results/validation_summary.csv` |
 | `FINAL_TEST.json` | the one-time final test score | yes (summary only), as `results/final_test.json` |
