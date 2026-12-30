@@ -4,6 +4,8 @@ One technical log for all the model work so far: the data split, every experimen
 
 **Best model so far: experiment 14, `14_dinov3_tuned`.** Mean error 16.9 m on validation and 29.1 m on a visit left out of training. `predict_gps` uses it.
 
+**Next step: corrected positions for the Samsung photos.** In a side test they lowered the error on a visit left out to 27.0 m, which is more than chance. On validation it was 16.2 m, and that gain could still be chance. See [Corrected Samsung positions](#corrected-samsung-positions-side-test).
+
 **Blurry photos were filtered a second time, after the best model had been chosen.** The first check had missed 28 smeared night photos. We removed them and trained every experiment again, so the numbers here differ slightly from earlier versions of this report. The choice of model did not change because of it. See [Second blur check, after the model was chosen](#second-blur-check-after-the-model-was-chosen).
 
 ![Mean error of every experiment](mean_error.png)
@@ -282,6 +284,31 @@ These photos are skipped in training only (`MAX_GPS_AGE_S = 5`). Nothing is dele
 
 **To decide before the final test:** 66 of the 248 test photos also have an old position. The team should agree whether to report them separately before anyone runs step 7.
 
+## Corrected Samsung positions (side test)
+
+Tested on 30 December, after experiment 14 had been chosen. `predict_gps` doesn't use it yet. The code is ready as experiment 15 and will come with the next training, if that training is better too.
+
+**The correction.** The Galaxy S24 Ultra writes a new position only about once a minute. Each photo with an old position is moved to the straight line between the phone's own positions before and after it, according to the time it was taken. A position counts as 10 s old when it first appears, a position that jumped is never used, and nothing is corrected when the two positions are more than 75 s apart. This brings back 98 to 260 training photos, depending on what is held out.
+
+The 10 s and 75 s were chosen on 53 pairs of a Samsung and an iPhone photo of the same view, not on the errors of a model. The average distance between the two photos of a pair was 25.3 m with the recorded positions and 12.1 m with the corrected ones.
+
+**Training with it.** Experiment 14 with two seeds. Errors are measured at the recorded positions, and the test set was not used.
+
+| Mean error | Photos | Experiment 14 | With corrected positions | Change (95% range) |
+|---|---:|---:|---:|---|
+| Validation photos | 452 | 16.9 m | **16.2 m** | −0.7 m (−1.5 to +0.1) |
+| Only those with a good position | 305 | 15.3 m | **14.5 m** | −0.8 m (−1.7 to 0.0) |
+| A visit left out of training | 1,392 | 29.0 m | **27.0 m** | −2.0 m (−3.3 to −0.9) |
+| Only those with a good position | 941 | 29.3 m | **27.2 m** | −2.1 m (−3.6 to −0.7) |
+
+On a visit left out the gain is more than chance. On the validation photos it is borderline.
+
+Experiment 14 is not exactly repeatable, so its column is the average of the original trainings and a repeat of all of them. That is why it says 29.0 m here and 29.1 m elsewhere.
+
+- **The correction helps, not only the extra photos.** In experiment 12, adding the same photos with their old positions did not lower the validation error (+0.2 m). With corrected positions it fell by 0.8 m. On a visit left out, the old positions gave −1.6 m and the corrected ones −2.4 m.
+- **Against leaks,** a corrected photo is not used if it lies in the square of a held-out photo of the same visit or within 5 m of one, shows the same view as one, or was corrected with the position of one.
+- **Where it is weaker.** Most of the gain on the validation photos comes from one of the four folds. One small visit, 58 photos on the night of 16 December, got worse by 3.6 m.
+
 ## Tried and left out
 
 Measured on the first photo list with a faster version of the training loop, so compare each row only with its last column.
@@ -296,7 +323,7 @@ Measured on the first photo list with a faster version of the training loop, so 
 | Dropping labels that disagree with similar photos | 18.8–18.9 m | 18.8 m |
 | Photos at higher resolution (480 × 640) | 18.1 m | 18.1 m |
 | Larger network (DINOv3-Huge+) | 18.0 m | 18.1 m |
-| Correcting old GPS positions instead of skipping them | 18.8 m | 18.8 m |
+| Correcting old GPS positions instead of skipping them, first version | 18.8 m | 18.8 m |
 | Averaging the wide heat map with the network of experiment 9 | 17.7 m | 17.4 m |
 | The same, with a weight that depends on how sure each model is | 17.4 m | 17.4 m |
 | Balanced sampling: photos from crowded areas and times are drawn less often | 17.2–17.3 m | 17.3 m |
@@ -306,7 +333,7 @@ Measured on the first photo list with a faster version of the training loop, so 
 - **Stronger losses** also made the largest 5% of the errors slightly larger. A likely reason is that some training labels are wrong, and these losses follow them more closely.
 - **Attention pooling** did learn to focus (on about 80 to 125 of the 192 patches), but it did not generalise better with about 900 training photos.
 - **Re-ranking** used DINOv3 features. A network made for matching photos was not tried.
-- **Correcting positions** first looked better (18.3 m). The gain disappeared once corrected photos within 5 m of a validation photo were removed, so it came from near-duplicates.
+- **Correcting positions** first looked better (18.3 m). The gain disappeared once corrected photos within 5 m of a validation photo were removed, so it came from near-duplicates. This first version ignored that a new position is already 10 s old, and also used positions that had jumped. A better version did help: see [Corrected Samsung positions](#corrected-samsung-positions-side-test).
 
 **Changes to the model, tried after experiment 12** (side test, 30 December, not in the notebooks). Compare each row with the first one:
 
@@ -333,6 +360,11 @@ Measured on the first photo list with a faster version of the training loop, so 
 - **Image and location encoders** are the main method planned in the README. The loss was the problem, not the encoders: with the heat-map loss they do as well as experiment 12, but not better.
 - **Matching points between photos (SIFT)** among the 20 most similar training photos: 184 of the 452 photos have a strong match (25 points or more), but the matched photo was itself taken about 20 m away. The best mix gave 17.2 m on validation (−0.3 m).
 - **Not tried, because they need a download:** MegaLoc, a network trained for recognising places (915 MB), and ALIKED with LightGlue for matching points (51 MB).
+
+**Tried after experiment 14** (side tests, 30 December):
+
+- **Leaving out photos whose GPS jumped** to a place nobody could have walked to in that time (17 photos, 11 of them used in training until now): 16.8 m instead of 16.9 m on validation, and 28.7 m instead of 29.1 m on a visit left out. Both changes are within the noise. The filter will still be part of the next training, because these positions are wrong.
+- **Limiting how far apart the 20 similar photos may be.** We dropped the far or lonely ones, by a fixed distance or relative to their own spread, or gave them less weight. No version gave a real improvement, and several were worse. The far ones, about 12 of the 20, already carry only 22% of the weight. The spread does show how sure the model is: on a visit left out, the error is 23.6 m when the 20 photos lie close together (typically within 2 m of their middle), and 37.6 m when they are spread out (over 10 m).
 
 ## Limits
 
