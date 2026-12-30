@@ -45,12 +45,12 @@ def test_wrong_positions(tmp_path):
     assert np.allclose(latlon_to_en(meta.lat, meta.lon)[6], [8, 5], atol=0.05)  # the recorded position stays as it is
 
 
-def test_note_under_a_photo():
-    prediction = pd.Series({"east": 3.0, "north": 4.0})
-    right = pd.Series({"wrong": "", "right_east": np.nan, "right_north": np.nan})
-    assert mr.label_note(right, prediction) == ""
-    assert "5\u00a0" in mr.label_note(pd.Series({"wrong": "x", "right_east": 0.0, "right_north": 0.0}), prediction)
-    assert "nan" not in mr.label_note(pd.Series({"wrong": "x", "right_east": np.nan, "right_north": np.nan}), prediction)
+def test_largest_errors_are_measured_from_the_right_place():
+    nan = np.nan
+    meta = pd.DataFrame({"wrong": ["", "old", "jumped"], "right_east": [nan, 0.0, nan], "right_north": [nan, 0.0, nan]}, index=["ok", "moved", "lost"])
+    predictions = pd.DataFrame({"east": 3.0, "north": 4.0, "err": [30.0, 70.0, 90.0]}, index=meta.index)
+    real = mr.real_errors(meta, predictions)
+    assert real.err.to_dict() == {"ok": 30.0, "moved": 5.0}  # the right place of the third photo is not known
 
 
 def test_visits_table_compares_the_same_photos(tmp_path):

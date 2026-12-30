@@ -152,7 +152,8 @@ def test_both_notebooks_use_the_same_settings():
     for k in ["BUFFER_M", "SEEDS", "EPOCHS", "N_COPIES", "COPY_SHARE", "INPUT_DROPOUT", "MAX_GPS_AGE_S", "CELL_M", "HEAT_M",
               "SQUARE_M", "CORRECTED", "CORRECTED_GPS", "HAND_FILE",
               "WIDE_CELL_M", "WIDE_HEAT_M", "RETAKE_S", "METHODS", "FRESH_ONLY", "LIGHT_REMOVED", "WITH_ASIDE", "UNSEEN",
-              "FINAL_EXPERIMENT", "TUNED_EPOCHS", "TUNED_LR", "TUNED_COPIES", "TUNED_SEEDS", "TUNED", "BACKBONE", "TOKEN_SCALE"]:
+              "FINAL_EXPERIMENT", "TUNED_EPOCHS", "TUNED_LR", "TUNED_COPIES", "TUNED_SEEDS", "TUNED", "BACKBONE", "TOKEN_SCALE",
+              "PLACE_WEIGHT"]:
         assert colab[k] == local[k], f"{k} differs between the notebooks"
 
 

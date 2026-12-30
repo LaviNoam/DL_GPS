@@ -25,9 +25,18 @@ STD = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
 TUNED_BLOCKS = 4  # out of 24
 TUNED_SIZE = (288, 384)  # smaller than SIZE, so that training fits on a GPU with 8 GB
 N_SIMILAR = 20  # how many of the most similar training photos are used
-SIMILAR_TEMPERATURE = 0.05  # lower = the most similar ones count much more than the others
-SIMILAR_M = 25.0  # width of the spot around each of them (metres)
-SIMILAR_WEIGHT = 0.5  # how much the second map counts
+# How they are used. temperature: lower = the most similar ones count much more than the others. metres: width of the spot around
+# each of them. weight: how much the second map counts, more in experiment 15, where learn_comparison finds better photos.
+SIMILAR = {
+    "14": {"temperature": 0.05, "metres": 25.0, "weight": 0.5},
+    "15": {"temperature": 0.025, "metres": 10.0, "weight": 0.75},
+}
+
+# Experiment 15 also learns from pairs of training photos of one place, taken on another visit or with another phone.
+PAIR_M = 15.0  # the largest distance between the two photos (metres)
+PAIRS_PER_PHOTO = 3  # learn_comparison uses only the most similar ones
+PAIR_SMOOTHING = 0.2  # keeps a direction in which the pairs hardly differ from counting too much
+PLACE_TEMPERATURE, PLACE_M = 0.05, 10.0  # same_place_loss: like temperature and metres above
 
 
 def prepare(image: np.ndarray, size: tuple[int, int] = SIZE) -> torch.Tensor:
@@ -76,6 +85,16 @@ def patch_positions(backbone: nn.Module, x: torch.Tensor) -> torch.Tensor:
     return backbone.rope.get_embed(shape=(x.shape[2] // 16, x.shape[3] // 16))
 
 
+def left_minus_right(patches: torch.Tensor, columns: int) -> torch.Tensor:
+    """Experiment 15: the average of the patches on the left half of a photo minus the average of those on the right half.
+
+    The two sides of a courtyard can look like mirror images of each other, and join_tokens hardly tells them apart.
+    columns = number of patches in a row.
+    """
+    rows, half = patches.unflatten(1, (-1, columns)), columns // 2  # photos x rows x columns x features
+    return F.normalize(rows[:, :, :half].mean((1, 2)) - rows[:, :, -half:].mean((1, 2)), dim=1)
+
+
 class LastBlocks(nn.Module):
     """The last blocks of DINOv3, taken off `backbone`. What remains of `backbone` is frozen and gives their input."""
 
@@ -85,13 +104,14 @@ class LastBlocks(nn.Module):
         self.blocks, self.norm = backbone.blocks[-TUNED_BLOCKS:], backbone.norm
         backbone.blocks, backbone.norm = backbone.blocks[:-TUNED_BLOCKS], nn.Identity()
 
-    def forward(self, tokens: torch.Tensor, positions: torch.Tensor) -> torch.Tensor:
-        """Output of the frozen part, and its patch_positions -> features of the photos."""
+    def forward(self, tokens: torch.Tensor, positions: torch.Tensor, columns: int) -> torch.Tensor:
+        """Output of the frozen part, its patch_positions and the patches in a row -> features, left_minus_right last."""
         with half_precision(tokens.device.type):
             for block in self.blocks:
                 tokens = block(tokens, rope=positions)
             tokens = self.norm(tokens)
-        return join_tokens(tokens.float(), self.n_prefix)
+        tokens = tokens.float()
+        return torch.cat([join_tokens(tokens, self.n_prefix), left_minus_right(tokens[:, self.n_prefix :], columns)], 1)
 
 
 def comparable(features: torch.Tensor, light: torch.Tensor, centre: torch.Tensor) -> torch.Tensor:
@@ -99,19 +119,55 @@ def comparable(features: torch.Tensor, light: torch.Tensor, centre: torch.Tensor
     return F.normalize(remove_light(features, light) - centre, dim=1)
 
 
-def similar_map(photos: torch.Tensor, gallery: torch.Tensor, where: torch.Tensor, cells: torch.Tensor) -> torch.Tensor:
+def same_place_loss(photos: torch.Tensor, known: torch.Tensor, metres: torch.Tensor, other: torch.Tensor) -> torch.Tensor:
+    """Experiment 15, in training only: a photo should look most like the photos of its place from other visits or phones.
+
+    photos, known = `comparable` features of some training photos and of all of them. metres = the distances between them,
+    other = True where the visit or the phone is another one. Photos whose place was photographed only once don't count.
+    """
+    use = (other & (metres < PAIR_M)).any(1)
+    if not use.any():
+        return photos.sum() * 0
+    alike = (photos @ known.T / PLACE_TEMPERATURE).masked_fill(~other, -1e9).log_softmax(1)
+    return -(alike - metres**2 / (2 * PLACE_M**2)).logsumexp(1)[use].mean()
+
+
+def learn_comparison(known: torch.Tensor, where: torch.Tensor, other: torch.Tensor) -> torch.Tensor:
+    """Experiment 15: learn from the training photos which differences between two photos say nothing about the place.
+
+    Two photos of one place from different visits or phones differ in light, weather and camera. The matrix returned here shrinks
+    the feature directions in which such pairs usually differ. known = `comparable` features, where = positions, other = as above.
+    """
+    pairs = (known @ known.T).masked_fill(~other | (torch.cdist(where, where) >= PAIR_M), -9.0)
+    similarity, j = pairs.topk(min(PAIRS_PER_PHOTO, len(known)), dim=1)
+    i, k = (similarity > -9.0).nonzero(as_tuple=True)
+    if len(i) == 0:
+        return torch.eye(known.shape[1], device=known.device)  # no place was photographed twice: nothing to learn
+    difference = (known[i] - known[j[i, k]]).double()
+    size, directions = torch.linalg.eigh(difference.T @ difference / len(difference))
+    size = (1 - PAIR_SMOOTHING) * size.clamp(min=0) + PAIR_SMOOTHING * size.mean()
+    return (directions * size.rsqrt()).float()
+
+
+def normalised(features: torch.Tensor, mean: torch.Tensor, matrix: torch.Tensor) -> torch.Tensor:
+    """`comparable` features after learn_comparison: with less of what light and phone change, and of length 1 again."""
+    return F.normalize((features - mean) @ matrix, dim=1)
+
+
+def similar_map(photos: torch.Tensor, gallery: torch.Tensor, where: torch.Tensor, cells: torch.Tensor, how: dict) -> torch.Tensor:
     """Heat map from the training photos that look most similar: a spot around each one, stronger if it is more similar.
 
-    photos and gallery (the training photos) are `comparable` features; where = positions of the training photos.
+    photos and gallery (the training photos) are `comparable` or `normalised` features, where = positions of the training photos,
+    how = one of the settings in SIMILAR.
     """
     similarity, i = (photos @ gallery.T).topk(min(N_SIMILAR, len(gallery)), dim=1)
-    spots = (-(torch.cdist(where, cells) ** 2) / (2 * SIMILAR_M**2)).softmax(1)
-    return ((similarity / SIMILAR_TEMPERATURE).softmax(1)[..., None] * spots[i]).sum(1)
+    spots = (-(torch.cdist(where, cells) ** 2) / (2 * how["metres"] ** 2)).softmax(1)
+    return ((similarity / how["temperature"]).softmax(1)[..., None] * spots[i]).sum(1)
 
 
-def combine_maps(heat: torch.Tensor, similar: torch.Tensor) -> torch.Tensor:
+def combine_maps(heat: torch.Tensor, similar: torch.Tensor, how: dict) -> torch.Tensor:
     """Multiply the two heat maps. The small numbers keep a zero in one map from deciding alone."""
-    return ((heat + 1e-9).log() + SIMILAR_WEIGHT * (similar + 1e-4).log()).softmax(1)
+    return ((heat + 1e-9).log() + how["weight"] * (similar + 1e-4).log()).softmax(1)
 
 
 # --- The model ---
@@ -128,6 +184,7 @@ class GpsModel:
         self.backbone = timm.create_model(saved["backbone"], pretrained=True, num_classes=0, dynamic_img_size=True)
         self.backbone = self.backbone.to(self.device).eval()
         self.tuned = "positions" in saved  # experiments 14 and 15
+        self.how = saved.get("similar", SIMILAR["14"])  # older files don't hold these settings: they all used the first ones
         self.networks = []  # one per random seed
         if self.tuned:
             self.positions = saved["positions"].to(self.device)
@@ -135,7 +192,7 @@ class GpsModel:
             for n in saved["networks"]:
                 blocks = copy.deepcopy(last)
                 blocks.load_state_dict(n["blocks"])  # stored in half precision, used in full precision
-                rest = {k: n[k].float().to(self.device) for k in ("gallery", "gallery_light", "gallery_centre")}
+                rest = {k: v.float().to(self.device) for k, v in n.items() if k.startswith("gallery")}
                 self.networks.append({"head": self.head(n["head"]), "blocks": blocks, **rest})
         else:
             self.networks = [self.head(weights) for weights in saved["networks"]]
@@ -170,11 +227,14 @@ class GpsModel:
             tokens = self.backbone.forward_features(x).float()  # stops before the last blocks
         heat, similar = [], []
         for net in self.networks:  # every network has its own last blocks, and so its own view of the training photos
-            f = net["blocks"](tokens, patch_positions(self.backbone, x))
+            f = net["blocks"](tokens, patch_positions(self.backbone, x), x.shape[3] // 16)
+            f = f[:, : len(self.mean)]  # experiment 14 and older files do without left_minus_right
             photo = comparable(f, net["gallery_light"], net["gallery_centre"])
+            if "gallery_matrix" in net:  # learned from pairs of photos of one place
+                photo = normalised(photo, net["gallery_mean"], net["gallery_matrix"])
             heat.append(self.scores(net["head"], f))
-            similar.append(similar_map(photo, net["gallery"], self.positions, self.cells))
-        return combine_maps(torch.stack(heat).mean(0), torch.stack(similar).mean(0))
+            similar.append(similar_map(photo, net["gallery"], self.positions, self.cells, self.how))
+        return combine_maps(torch.stack(heat).mean(0), torch.stack(similar).mean(0), self.how)
 
     def predict_en(self, image: np.ndarray) -> tuple[float, float]:
         """Position in metres east and north of geo.ORIGIN."""

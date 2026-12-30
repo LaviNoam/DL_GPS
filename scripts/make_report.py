@@ -47,7 +47,7 @@ p,.note{color:var(--ink2);margin:4px 0 12px;max-width:75ch}.card{background:var(
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{padding:7px 10px;text-align:start;border-bottom:1px solid var(--grid);white-space:nowrap}
 th{color:var(--ink2);font-weight:500;font-size:13px}tr.best td{font-weight:600}.key{display:flex;gap:18px;flex-wrap:wrap;color:var(--ink2);font-size:13px;margin-bottom:6px}
 .key i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-inline-end:6px;vertical-align:-1px}svg{display:block;width:100%;height:auto;direction:ltr}svg text{fill:var(--ink2);font:12px system-ui,sans-serif}
-.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}.photos img{width:100%;border-radius:6px;display:block}.photos figure{margin:0;font-size:12px;color:var(--ink2)}.photos b{color:var(--ink);font-size:14px}.photos .wrong{color:var(--c2)}
+.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}.photos img{width:100%;border-radius:6px;display:block}.photos figure{margin:0;font-size:12px;color:var(--ink2)}.photos b{color:var(--ink);font-size:14px}
 #tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--card);padding:5px 9px;border-radius:6px;font-size:13px;display:none;z-index:9;max-width:300px}[data-t]:hover{opacity:.7}
 """
 JS = """
@@ -72,7 +72,7 @@ def wrong_positions(photos: pd.DataFrame, by_hand: Path) -> pd.DataFrame:
         hand = pd.read_csv(by_hand).set_index("name")
         hand = hand[hand.index.isin(out.index)]
         out.loc[hand.index, ["right_east", "right_north"]] = latlon_to_en(hand.lat, hand.lon)
-        out.loc[hand.index[out.wrong[hand.index] == ""], "wrong"] = "לפי שלטי הבניינים"
+        out.loc[hand.index[out.wrong[hand.index] == ""], "wrong"] = "לפי מה שרואים בתמונה"
     return out
 
 
@@ -235,16 +235,18 @@ def thumbnail(runs: Path, name: str) -> str:
 
 def gallery(runs: Path, meta: pd.DataFrame, p: pd.DataFrame) -> str:
     return '<div class="photos">' + "".join(
-        f'<figure><img src="{thumbnail(runs, n)}" alt=""><b>{r.err:.0f} מ׳</b><br>{esc(meta.period[n])}, {esc(meta.zone[n])}<br><bdi>{esc(n)}</bdi>{label_note(meta.loc[n], r)}</figure>'
+        f'<figure><img src="{thumbnail(runs, n)}" alt=""><b>{r.err:.0f} מ׳</b><br>{esc(meta.period[n])}, {esc(meta.zone[n])}<br><bdi>{esc(n)}</bdi></figure>'
         for n, r in p.iterrows()) + "</div>"
 
 
-def label_note(photo: pd.Series, prediction: pd.Series) -> str:
-    """For a photo with a wrong recorded position: why it is wrong, and how far the prediction is from the corrected one."""
-    if not photo.wrong:
-        return ""
-    d = np.hypot(prediction.east - photo.right_east, prediction.north - photo.right_north)
-    return f'<br><span class="wrong">המיקום הרשום שגוי: {esc(photo.wrong)}.' + (f" מהמיקום המתוקן: {d:.0f}\u00a0מ׳" if np.isfinite(d) else "") + "</span>"
+def real_errors(meta: pd.DataFrame, predictions: pd.DataFrame) -> pd.DataFrame:
+    """Errors from the place where each photo was taken: from the corrected position if the recorded one is known to be wrong.
+
+    A photo with a wrong position is left out if the right one is not known.
+    """
+    m = meta.loc[predictions.index]
+    real = np.hypot(predictions.east - m.right_east, predictions.north - m.right_north)
+    return predictions.assign(err=predictions.err.where(m.wrong == "", real)).dropna(subset="err")
 
 
 def unseen_visits(runs: Path, settings: str) -> str:
@@ -358,7 +360,9 @@ def build(runs: Path) -> str:
     n_part = meta.part.value_counts()
 
     first = rows[(rows.experiment == final) & (rows.seed == rows[rows.experiment == final].seed.min())].set_index("name")
-    worst, good = first.sort_values("err").iloc[::-1][:8], first.sort_values("err")[:4]
+    real = real_errors(meta, first).sort_values("err")
+    worst, good = real.iloc[::-1][:8], real[:4]
+    unknown = len(first) - len(real)
     colors = {"קודם": "--c1", "חדש": "--c2"}
     series = [(colors[k], f"{k}: \u2066{e}\u2069", rows.err[rows.experiment == e].to_numpy()) for k, e in best.items()]
     legend = key([(c, n) for c, n, _ in series])
@@ -389,7 +393,9 @@ def build(runs: Path) -> str:
 <div class="card">{table(["סיבוב", *map(esc, phones)], [[f'<span dir="ltr">{esc(v)}</span>', *r] for v, r in zip(visits.index, visits.values.tolist())])}</div>
 <h2>מיקום רשום מול מיקום חזוי</h2><p>כל קו מחבר תמונת validation אחת למקום שהמודל חזה. קו ארוך = טעות גדולה. קו מקווקו ועיגול ריק = ידוע שהמיקום הרשום בתמונה שגוי.</p>
 <div class="card">{key([("--c1", "מיקום רשום"), ("--c2", "מיקום חזוי")])}{error_map(meta, first)}</div>
-<h2>הטעויות הגדולות ביותר</h2><div class="card">{gallery(runs, meta, worst)}</div>
+<h2>הטעויות הגדולות ביותר</h2>
+<p>אם המיקום הרשום בתמונה שגוי, המרחק נמדד מהמיקום המתוקן.{f" {unknown} תמונות שהמיקום הנכון שלהן לא ידוע לא מופיעות כאן." if unknown else ""}</p>
+<div class="card">{gallery(runs, meta, worst)}</div>
 <h2>התחזיות המדויקות ביותר</h2><div class="card">{gallery(runs, meta, good)}</div>
 <p>הגדרות ההרצה: <span dir="ltr">{esc(settings)}</span>. הדוח כולל תמונות ומיקומים של הצוות, ולכן אין לפרסם אותו.</p>
 </main><div id="tip"></div><script>{JS}</script></body></html>"""

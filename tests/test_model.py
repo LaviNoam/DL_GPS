@@ -1,4 +1,5 @@
 """predict_gps with a tiny made-up model: right output, clear errors, and the same steps as the training notebooks."""
+import ast
 import copy
 import hashlib
 import io
@@ -141,17 +142,56 @@ def test_cutting_dinov3_in_two_changes_nothing():
     frozen = copy.deepcopy(whole)
     last = gps.LastBlocks(frozen)
     assert len(frozen.blocks) == 1 and len(last.blocks) == gps.TUNED_BLOCKS
-    expected = gps.join_tokens(whole.forward_features(x), whole.num_prefix_tokens)
-    assert torch.allclose(last(frozen.forward_features(x), gps.patch_positions(frozen, x)), expected, atol=1e-5)
+    tokens, n, columns = whole.forward_features(x), whole.num_prefix_tokens, x.shape[3] // 16
+    expected = torch.cat([gps.join_tokens(tokens, n), gps.left_minus_right(tokens[:, n:], columns)], 1)
+    assert torch.allclose(last(frozen.forward_features(x), gps.patch_positions(frozen, x), columns), expected, atol=1e-5)
+
+
+def test_mirror_images_differ_in_left_minus_right():
+    photo = torch.rand(1, 4, 6, 8)  # 4 rows of 6 patches
+    side, mirrored = (gps.left_minus_right(p.flatten(1, 2), 6) for p in (photo, photo.flip(2)))
+    assert torch.allclose(side, -mirrored, atol=1e-5) and side.norm().item() == pytest.approx(1)
+    photo = torch.zeros(1, 4, 6, 2)
+    photo[:, :, :3, 0] = photo[:, :, 3:, 1] = 1  # the first feature only on the left, the second only on the right
+    assert torch.allclose(gps.left_minus_right(photo.flatten(1, 2), 6), torch.tensor([[1.0, -1.0]]) / 2**0.5)
 
 
 def test_similar_photos_pull_the_map_to_where_they_were_taken():
     where = torch.tensor([[-60.0, 10.0], [90.0, 5.0]])
-    similar = gps.similar_map(torch.tensor([[0.0, 1.0]]), torch.eye(2), where, CELLS)  # looks like the second training photo
-    assert similar.argmax() == 2 and similar.sum().item() == pytest.approx(1)
     flat = torch.full((1, 3), 1 / 3)
-    assert gps.combine_maps(flat, similar).argmax() == 2  # the network has no opinion: similar photos decide
-    assert gps.combine_maps(torch.tensor([[0.98, 0.01, 0.01]]), flat).argmax() == 0  # and the other way round
+    for how in gps.SIMILAR.values():
+        similar = gps.similar_map(torch.tensor([[0.0, 1.0]]), torch.eye(2), where, CELLS, how)  # looks like the second training photo
+        assert similar.argmax() == 2 and similar.sum().item() == pytest.approx(1)
+        assert gps.combine_maps(flat, similar, how).argmax() == 2  # the network has no opinion: similar photos decide
+        assert gps.combine_maps(torch.tensor([[0.98, 0.01, 0.01]]), flat, how).argmax() == 0  # and the other way round
+
+
+def test_learned_comparison_finds_the_same_place_in_another_light():
+    """40 places, photographed on two visits. The light changes the features of a photo more than the place does."""
+    torch.manual_seed(0)
+    place, light = torch.randn(40, 16), torch.randn(3, 16)
+    photos = lambda n: torch.nn.functional.normalize(place.repeat(n, 1) + torch.randn(40 * n, 3) @ light, dim=1)
+    known, new = photos(2), photos(1)
+    where = torch.arange(40.0)[:, None].repeat(2, 2) * 100
+    visit = torch.arange(80) < 40
+    matrix = gps.learn_comparison(known, where, visit[:, None] != visit[None])
+    found = lambda a, b: ((a @ b.T).argmax(1) % 40 == torch.arange(40)).float().mean().item()
+    after = [gps.normalised(x, known.mean(0), matrix) for x in (new, known)]
+    assert found(new, known) < 0.5 and found(*after) > 0.9
+    assert torch.allclose(after[0].norm(dim=1), torch.ones(40))
+    assert torch.equal(gps.learn_comparison(known, where, torch.zeros(80, 80, dtype=torch.bool)), torch.eye(16))  # one visit, one phone
+    assert torch.equal(gps.learn_comparison(known, torch.arange(80.0)[:, None] * 15, visit[:, None] != visit[None]), torch.eye(16))  # too far
+
+
+def test_photos_of_one_place_learn_to_look_alike():
+    """Photo 1 shows the place of the new photo on another visit, photo 0 on the same visit, and photo 2 another place."""
+    metres, other, known = torch.tensor([[1.0, 2.0, 90.0]]), torch.tensor([[False, True, True]]), torch.eye(3)
+    loss = [gps.same_place_loss(known[[i]], known, metres, other).item() for i in range(3)]
+    assert loss[1] < 0.1 and loss[2] > 5
+    assert 0.5 < loss[0] < 1  # like photo 0 only: that says nothing, so both others are equally likely
+    photo = torch.rand(1, 3, requires_grad=True)
+    gps.same_place_loss(photo, known, metres, other & (metres > 50)).backward()  # its place was photographed only once
+    assert not photo.grad.any()
 
 
 @pytest.mark.parametrize("exp", ["14_dinov3_tuned", "15_dinov3_corrected_gps"])
@@ -170,23 +210,27 @@ def test_a_trained_model_gives_the_same_position_in_predict_gps(name, exp, tmp_p
              "ThreadPoolExecutor": ThreadPoolExecutor, "tqdm": lambda x, **k: x, "write_status": print, "ON_EPOCH": None,
              "LOCAL": tmp_path, "OUT": tmp_path, "FINGERPRINT": "test", "TRAINED": {}, "UNSEEN": [exp],
              "FINAL_EXPERIMENT": exp, "MEAN": gps.MEAN, "STD": gps.STD,
-             "meta": pd.DataFrame({"name": [f"p{i}" for i in range(14)], "aside": False}),
-             "EN": rng.uniform(0, 100, (14, 2)), "NIGHT": np.arange(14) % 3 == 0, "STALE": np.arange(14) == 9}
+             "meta": pd.DataFrame({"name": [f"p{i}" for i in range(14)], "aside": False, "phone": "A"}),
+             "visit": np.array([f"day {i // 7}" for i in range(14)], dtype=object),  # every place on two visits
+             "EN": np.tile(rng.uniform(0, 100, (7, 2)), (2, 1)) + rng.uniform(0, 5, (14, 2)), "NIGHT": np.arange(14) % 3 == 0, "STALE": np.arange(14) == 9}
     space |= {"WALK_EN": space["EN"] + 20, "JUMPED": np.zeros(14, dtype=bool), "BY_HAND": np.zeros(14, dtype=bool), "safe_corrections": lambda held: np.arange(14) == 9}
     space |= {"CORRECTED_GPS": {exp} - {"14_dinov3_tuned"}, "FRESH_ONLY": {exp} & {"14_dinov3_tuned"}}
-    for k in ("N_SIMILAR", "SIMILAR_M", "SIMILAR_TEMPERATURE", "SIMILAR_WEIGHT", "TUNED_BLOCKS", "TUNED_SIZE", "LastBlocks",
-              "centre_of_map", "combine_maps", "comparable", "half_precision", "patch_positions", "similar_map"):
+    for k in ("N_SIMILAR", "SIMILAR", "TUNED_BLOCKS", "TUNED_SIZE", "LastBlocks", "centre_of_map", "combine_maps", "comparable",
+              "half_precision", "learn_comparison", "normalised", "patch_positions", "same_place_loss", "similar_map"):
         space[k] = getattr(gps, k)
-    for k in ("COPY_SHARE", "INPUT_DROPOUT", "WIDE_CELL_M", "WIDE_HEAT_M", "TUNED_LR", "TUNED_COPIES", "TOKEN_SCALE", "EPOCHS"):
+    for k in ("COPY_SHARE", "INPUT_DROPOUT", "WIDE_CELL_M", "WIDE_HEAT_M", "TUNED_LR", "TUNED_COPIES", "TOKEN_SCALE", "EPOCHS",
+              "PLACE_WEIGHT"):
         space[k] = float(constants(name)[k]) if "." in constants(name)[k] or "e" in constants(name)[k] else int(constants(name)[k])
     space |= {"TUNED_EPOCHS": 2, "TUNED_SEEDS": 1, "SEEDS": [0], "NO_SEED": set(), "WITH_ASIDE": set()}
     space |= {k: {exp} for k in ("TUNED", "LIGHT_REMOVED")}
-    space |= {"BACKBONE": {exp: "dinov3_small"}, "MODELS": {"dinov3_small": "small"}}
+    backbone = {"14": "dinov3_small", "15": "dinov3_sides"}[exp[:2]]
+    space |= {"BACKBONE": {exp: backbone}, "MODELS": dict.fromkeys(("dinov3_small", "dinov3_sides"), "small")}
     for f in ("short_hash", "save_atomic", "load_view", "is_sideways", "get_tokens", "mlp", "random_copies", "pick_copies",
               "map_cells", "map_target", "map_loss", "light_direction", "remove_light", "tuned_features", "dinov3_tuned",
               "seeds", "train_predict"):
         exec(functions(name)[f], space)
-    space["METHODS"] = {exp: space["dinov3_tuned"]}
+    methods = ast.parse(constants(name)["METHODS"], mode="eval").body
+    space["METHODS"] = {k.value: eval(ast.unparse(v), space) for k, v in zip(methods.keys, methods.values) if k.value == exp}
 
     # The notebook's preparation, training and step 8. The only change: it also predicts photos 10 to 13.
     monkeypatch.setattr(timm, "create_model", lambda *a, **k: small_dinov3())
@@ -208,3 +252,8 @@ def test_a_trained_model_gives_the_same_position_in_predict_gps(name, exp, tmp_p
     where = where[:9] if exp == "14_dinov3_tuned" else where
     assert "p0" not in str(saved.keys()) and saved["photos"] == len(where)
     assert np.allclose(saved["positions"], where, atol=1e-3)
+    assert len(saved["mean"]) == small_dinov3().num_features * (3 if exp[:2] == "15" else 2)  # only experiment 15 tells left from right
+    assert saved["similar"] == gps.SIMILAR[exp[:2]] and ("gallery_matrix" in saved["networks"][0]) == (exp[:2] == "15")
+    if exp == "14_dinov3_tuned":  # a file from before the settings were saved gives the same answer
+        torch.save({k: v for k, v in saved.items() if k != "similar"}, tmp_path / "old.pt")
+        assert gps.GpsModel(tmp_path / "old.pt").predict_en(photos[10]) == model.predict_en(photos[10])
