@@ -2,9 +2,9 @@
 
 One technical log for all the model work so far: the data split, every experiment, what changed in the code, and what we tried and left out. Errors are distances in metres on 452 validation photos. The locked test set has not been used. Last updated 30 December 2026.
 
-**Best model so far: experiment 14, `14_dinov3_tuned`.** Mean error 16.9 m on validation and 29.1 m on a visit left out of training. `predict_gps` uses it.
+**Best model so far: experiment 15, `15_dinov3_corrected_gps`.** Mean error 15.4 m on validation and 25.4 m on a visit left out of training. `predict_gps` uses it. It is the model of experiment 14, trained with better positions and 148 new photos: see [Experiment 15](#experiment-15-better-positions-and-new-photos).
 
-**Next step: corrected positions for the Samsung photos.** In a side test they lowered the error on a visit left out to 27.0 m, which is more than chance. On validation it was 16.2 m, and that gain could still be chance. See [Corrected Samsung positions](#corrected-samsung-positions-side-test).
+**Experiments 1 to 14 were not repeated with the new photos.** Their numbers come from the earlier photo list. The validation photos are the same, so all experiments can still be compared.
 
 **Blurry photos were filtered a second time, after the best model had been chosen.** The first check had missed 28 smeared night photos. We removed them and trained every experiment again, so the numbers here differ slightly from earlier versions of this report. The choice of model did not change because of it. See [Second blur check, after the model was chosen](#second-blur-check-after-the-model-was-chosen).
 
@@ -12,22 +12,22 @@ One technical log for all the model work so far: the data split, every experimen
 
 ## Before and after
 
-| | First version (`4_dino_mlp`) | Until now (`12_dinov3_light_removed`) | Used by `predict_gps` (`14_dinov3_tuned`) |
+| | First version (`4_dino_mlp`) | Previous model (`14_dinov3_tuned`) | Used by `predict_gps` (`15_dinov3_corrected_gps`) |
 |---|---:|---:|---:|
-| Mean error | 21.3 m | 17.5 m | **16.9 m** |
-| Median error | 18.4 m | 14.8 m | **14.2 m** |
-| 90th percentile | 37.1 m | **31.2 m** | 31.3 m |
-| Within 10 m | 21% | 27% | **33%** |
-| Within 20 m | 54% | 68% | **70%** |
-| Mean error on a visit left out of training | not measured | 33.1 m | **29.1 m** |
+| Mean error | 21.3 m | 16.9 m | **15.4 m** |
+| Median error | 18.4 m | 14.2 m | **12.1 m** |
+| 90th percentile | 37.1 m | 31.3 m | **30.0 m** |
+| Within 10 m | 21% | 33% | **38%** |
+| Within 20 m | 54% | 70% | **74%** |
+| Mean error on a visit left out of training | not measured | 29.1 m | **25.4 m** |
 
 The first five rows use the validation photos, which come from walks the model partly knows. The last row is closer to a photo taken on a new day: see [A visit the model has never seen](#a-visit-the-model-has-never-seen).
 
-**Experiment 14 against the first version.** The mean error fell by 4.5 m, 95% range 2.7 to 6.5 (bootstrap over whole blocks). It fell in all four folds, and in every area, time of day and phone:
+**Experiment 15 against the first version.** The mean error fell by 5.9 m, 95% range 3.6 to 8.0 (bootstrap over whole blocks). It fell in all four folds, and in every area, time of day and phone:
 
 ![Mean error by time of day, area and phone, before and after](error_by_group.png)
 
-**Experiment 14 against experiment 12.** On the validation photos the mean error is 0.6 m lower (95% range of the change: −1.5 to +0.2), which could still be chance. On a visit left out of training it is 4.0 m lower (−6.4 to −1.9). That is more than chance, but some of its settings were picked on those photos, so the true gain may be smaller. How it works and how it was checked: [Experiment 14](#experiment-14-dinov3-learns-from-our-photos).
+**Experiment 15 against experiment 14.** On the validation photos the mean error is 1.4 m lower (95% range 0.3 to 2.5), on a visit left out of training 3.7 m lower (2.3 to 5.3). Both are more than chance. The network and its settings are the same. Only the training photos and their positions changed.
 
 ## Data split
 
@@ -35,11 +35,12 @@ All experiments use the same split (`split.csv`), so they can be compared direct
 
 | Part | Photos | Share | Day | Night | Galaxy S24 Ultra | iPhone 16 | iPhone 18 Pro |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Always in training | 940 | 57% | 684 | 256 | 449 | 293 | 198 |
-| Validation, 4 folds | 452 | 28% | 254 | 198 | 224 | 121 | 107 |
-| Test, locked | 248 | 15% | 169 | 79 | 117 | 73 | 58 |
-| **All** | **1,640** | | **1,107** | **533** | **790** | **487** | **363** |
+| Always in training | 1,088 | 61% | 832 | 256 | 449 | 293 | 346 |
+| Validation, 4 folds | 452 | 25% | 254 | 198 | 224 | 121 | 107 |
+| Test, locked | 248 | 14% | 169 | 79 | 117 | 73 | 58 |
+| **All** | **1,788** | | **1,255** | **533** | **790** | **487** | **511** |
 
+- The 148 photos of 30 December are all in training. Until then it was 1,640 photos, 940 of them always in training. Validation and test did not change.
 - Campus is divided into 15 × 15 m squares. Photos of a square from one visit (one date, day or night) always stay in the same part.
 - Another 450 photos are set aside because they are blurry. They are never measured.
 - The four validation folds take turns. While one is measured, the other three join the training photos.
@@ -61,8 +62,9 @@ Steps 1 to 8 show the errors as they were measured then, on the first photo list
 | 8 | Test on visits left out of training, and removal of the day-night direction | 17.7 m; new visit 41.0 → **32.8 m** | `7fa8017` |
 | 9 | Second blur check, after the model was chosen: 28 smeared photos removed, everything trained again | 17.5 m; new visit 39.9 → **33.1 m** | `393f54e` |
 | 10 | The last blocks of DINOv3 trained on our photos, and a second heat map from similar training photos | **16.9 m**; new visit 33.1 → **29.1 m** | `ccb2a82` |
+| 11 | Samsung positions corrected, positions that jumped left out, 36 photos placed by hand, 148 new photos | **15.4 m**; new visit 29.1 → **25.4 m** | `abb0ab3` |
 
-The team's earlier run (`174a7a1c`) and the local run on the first photo list (`c2a5dd6d`) agree on experiments 1–7 to within 0.05 m. The current run is `6ae32835`. Experiments 1 to 13 gave the same errors in it as in the run before (`d6d78f46`). The model file stores the same code and the number of photos it was trained on (871), so anyone can check that a model matches these results.
+The team's earlier run (`174a7a1c`) and the local run on the first photo list (`c2a5dd6d`) agree on experiments 1–7 to within 0.05 m. Experiments 1 to 14 come from run `6ae32835`, in which experiments 1 to 13 gave the same errors as in the run before (`d6d78f46`). Experiment 15 comes from run `203614bc`. The model file stores that code and the number of photos it was trained on (1,275), so anyone can check that a model matches these results.
 
 ## All experiments
 
@@ -81,7 +83,8 @@ The team's earlier run (`174a7a1c`) and the local run on the first photo list (`
 | `11_dinov3_wide_map` | Heat-map network alone, with 6 m cells and a 30 m wide target | 17.2 m |
 | `12_dinov3_light_removed` | Experiment 11 without the day-night direction in the features | 17.5 m |
 | `13_dinov3_blurry_too` | Experiment 12, trained on the set-aside blurry photos too | 17.4 m |
-| `14_dinov3_tuned` | Experiment 12 with the last blocks of DINOv3 trained too, and a second heat map from similar training photos | **16.9 m** |
+| `14_dinov3_tuned` | Experiment 12 with the last blocks of DINOv3 trained too, and a second heat map from similar training photos | 16.9 m |
+| `15_dinov3_corrected_gps` | Experiment 14 trained with corrected positions and 148 new photos | **15.4 m** |
 
 The other measures of every experiment are in `validation_summary.csv`.
 
@@ -97,7 +100,8 @@ Each row adds to the row above it.
 | `10_dinov3_combined` | Averaged with a second network that scores a 12 m campus grid (heat map) | 18.0 m | – |
 | `11_dinov3_wide_map` | Heat map alone: 6 m grid, and a 30 m wide target spot instead of 10 m | 17.2 m | 39.9 m |
 | `12_dinov3_light_removed` | The day-night direction is removed from the features | 17.5 m | 33.1 m |
-| `14_dinov3_tuned` | The last 4 of DINOv3's 24 blocks are trained too, and similar training photos have a say | **16.9 m** | **29.1 m** |
+| `14_dinov3_tuned` | The last 4 of DINOv3's 24 blocks are trained too, and similar training photos have a say | 16.9 m | 29.1 m |
+| `15_dinov3_corrected_gps` | Better positions: Samsung photos corrected, jumps left out, 36 photos placed by hand. And 148 new photos | **15.4 m** | **25.4 m** |
 
 Experiments 9, 10 and 11 are each close to the noise level on their own: −0.7 m (range −1.7 to +0.3), −0.8 m (range −1.8 to +0.1) and −0.7 m (range −1.5 to +0.1). Together with the first step the gain is clear. Experiment 11 is lower than experiment 10 in three of the four folds, by day and by night, but not in the far east of campus (24.3 m, before 23.6 m). It also needs one network instead of two.
 
@@ -159,19 +163,64 @@ On a visit left out it fell for all four visits. It fell most where the nearest 
 
 **The cost.** One network takes about 90 seconds to train instead of 4. `gps_model.pt` grows from 8 to 214 MB, because every network now has its own copy of the last blocks. It also holds the features and positions of the training photos, but no images and no photo names, so it stays out of git.
 
-**Checks.** On the 452 original validation photos, with networks that had not seen them, `predict_gps` gives a mean error of 16.7 m (the average of both networks). For the same network its answer is at most 0.5 m away from the notebook's. No held-out photo, no same-visit photo within 5 m of one, and no test photo was found in any training set.
+**Checks.** On the 452 original validation photos, with networks that had not seen them, `predict_gps` with this model gave a mean error of 16.7 m (the average of both networks). For the same network its answer is at most 0.5 m away from the notebook's. No held-out photo, no same-visit photo within 5 m of one, and no test photo was found in any training set.
+
+## Experiment 15: better positions and new photos
+
+The network and its settings are those of experiment 14. Only the training photos changed. The final model is trained on 1,275 photos instead of 871.
+
+1. **Samsung photos with an old position come back, with a corrected one** (251 photos). The Galaxy S24 Ultra writes a new position only about once a minute. Each photo in between is moved to the straight line between the phone's own positions before and after it, according to the time it was taken. A position counts as 10 s old when it first appears, a position that jumped is never used, and nothing is corrected when the two positions are more than 75 s apart.
+2. **Photos whose position jumped are left out**, because nobody could have walked there in that time. Experiment 14 was trained on 11 of them.
+3. **36 photos were placed by hand.** In two passages under a roof every phone was tens of metres off. The signs on the buildings and the public map of the buildings (OpenStreetMap) show where these photos were taken, to about 10 m. The list is private, like the photos.
+4. **148 new photos**, taken on 30 December from 16:00 to 16:15 with an iPhone 18 Pro. They passed the same blur check as the others. They are a new visit and are used only for training, so the validation and test photos stay exactly the same.
+
+**In the full run**, with two networks for every part, as for experiment 14. Errors are always measured at the recorded positions, also where we know that they are wrong:
+
+| Mean error | Photos | Experiment 14 | Experiment 15 | Change (95% range) |
+|---|---:|---:|---:|---:|
+| Usual validation | 452 | 16.9 m | **15.4 m** | −1.4 m (−2.5 to −0.3) |
+| Only those with a good position | 302 | 15.1 m | **13.2 m** | −1.9 m (−3.2 to −0.6) |
+| Visit left out | 1,392 | 29.1 m | **25.4 m** | −3.7 m (−5.3 to −2.3) |
+| Only those with a good position | 938 | 29.3 m | **25.2 m** | −4.1 m (−5.8 to −2.6) |
+| The new photos, before training on them | 148 | 19.9 m | **17.5 m** | −2.3 m (−4.7 to −0.4) |
+
+For the last row, the previous model file (experiment 14) is compared with experiment 15 trained without the new photos. All five changes are more than chance. They are computed before rounding. With both networks averaged, as in `predict_gps`, experiment 15 gives 15.3 m on the 452 photos.
+
+- **Both steps helped.** With the corrected Samsung positions alone (the side test below) it was 16.2 m on validation and 27.0 m on a visit left out.
+- **Where it helps.** By day the error fell from 15.4 to 13.1 m, at night only from 18.7 to 18.5 m. The new photos are all from the afternoon. Most of the validation gain is in one of the four folds (17.7 → 14.0 m).
+- **Where it doesn't.** In the far east of campus the error rose from 21.2 to 22.5 m (33 photos, range +0.3 to +2.0). In one of the two passages the 12 night photos are no better either (24.4 → 27.5 m from the place where they were really taken).
+- **Most of the largest errors belong to the recorded position, not to the model.** With experiment 14, 10 validation photos were more than 50 m off, and 9 of them have a wrong recorded position. With experiment 15 it is 4 photos, all with a wrong position. The largest real mistake, 115 m, came from one similar training photo whose position had jumped by 135 m. It is 23 m now.
+
+**Against leaks,** a photo with a corrected position is not used if it lies in the square of a held-out photo of the same visit or within 5 m of one, shows the same view as one, or was corrected with the position of one. A photo placed by hand is not used if a held-out photo of the same visit was taken within 60 seconds of it. A separate script checked the training photos of all 20 networks: no test photo, no blurry photo and no position that jumped.
+
+**The side test of the correction** came before the new photos: experiment 14 with two random starts, and only the Samsung positions corrected.
+
+| Mean error | Photos | Experiment 14 | With corrected Samsung positions | Change (95% range) |
+|---|---:|---:|---:|---:|
+| Validation photos | 452 | 16.9 m | **16.2 m** | −0.7 m (−1.5 to +0.1) |
+| Only those with a good position | 305 | 15.3 m | **14.5 m** | −0.8 m (−1.7 to 0.0) |
+| A visit left out of training | 1,392 | 29.0 m | **27.0 m** | −2.0 m (−3.3 to −0.9) |
+| Only those with a good position | 941 | 29.3 m | **27.2 m** | −2.1 m (−3.6 to −0.7) |
+
+Experiment 14 is not exactly repeatable, so its column here is the average of the original trainings and a repeat of all of them. That is why it says 29.0 m here and 29.1 m elsewhere.
+
+- **How the times were chosen.** The 10 s and 75 s come from 53 pairs of a Samsung and an iPhone photo of the same view, not from the errors of a model. The average distance between the two photos of a pair was 25.3 m with the recorded positions and 12.1 m with the corrected ones.
+- **The correction helps, not only the extra photos.** In experiment 12, adding the same photos with their old positions did not lower the validation error (+0.2 m). With corrected positions it fell by 0.8 m. On a visit left out, the old positions gave −1.6 m and the corrected ones −2.4 m.
 
 ## A visit the model has never seen
 
 Most validation photos have training photos from the same walk: for 348 of the 452, one was taken within 30 seconds. That is not a leak, because the squares are separate, but the light and the day are the same. To imitate a new day, we left a whole visit (one date, day or night) out of training and measured the error on all its photos outside the test set. Each visit took a turn.
 
-| Visit left out | Photos | Experiment 11 | Experiment 12 | Experiment 13 | Experiment 14 | Change from 12 to 14 (95% range) |
-|---|---:|---:|---:|---:|---:|---:|
-| 15 December, day | 909 | 38.4 m | 34.3 m | 34.0 m | 29.3 m | −5.1 m (−8.5 to −2.1) |
-| 16 December, day | 29 | 52.1 m | 46.3 m | 42.8 m | 43.5 m | −2.8 m (−6.4 to +2.6) |
-| 16 December, night | 58 | 55.1 m | 52.3 m | 54.1 m | 42.5 m | −9.8 m (−20.9 to +0.1) |
-| 22 December, night | 396 | 40.2 m | 26.5 m | 27.0 m | 25.6 m | −0.9 m (−3.2 to +1.2) |
-| **All** | **1,392** | **39.9 m** | **33.1 m** | **33.0 m** | **29.1 m** | **−4.0 m (−6.4 to −1.9)** |
+| Visit left out | Photos | Experiment 11 | Experiment 12 | Experiment 13 | Experiment 14 | Experiment 15 | Change from 14 to 15 (95% range) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 15 December, day | 909 | 38.4 m | 34.3 m | 34.0 m | 29.3 m | 26.0 m | −3.3 m (−5.1 to −1.6) |
+| 16 December, day | 29 | 52.1 m | 46.3 m | 42.8 m | 43.5 m | 16.2 m | −27.3 m (−47.0 to −9.4) |
+| 16 December, night | 58 | 55.1 m | 52.3 m | 54.1 m | 42.5 m | 36.8 m | −5.7 m (−9.2 to −2.8) |
+| 22 December, night | 396 | 40.2 m | 26.5 m | 27.0 m | 25.6 m | 23.0 m | −2.7 m (−4.6 to −0.9) |
+| **These four visits** | **1,392** | **39.9 m** | **33.1 m** | **33.0 m** | **29.1 m** | **25.4 m** | **−3.7 m (−5.3 to −2.3)** |
+| 30 December, day (the new photos) | 148 | – | – | – | 19.9 m | 17.5 m | −2.3 m (−4.7 to −0.4) |
+
+The new photos are the cleanest check of a new day, because nothing was chosen on them. Their error is the lowest, but they were taken by daylight and mostly in places we had photographed before.
 
 **What experiment 12 does.** DINOv3 features describe the place and also the light. From the training photos we take the direction between the average day photo and the average night photo, and remove that direction from every photo. A new photo needs no day or night label.
 
@@ -226,7 +275,7 @@ How much the number of training photos matters (experiment 12, side test, whole 
 
 - A smaller validation set would make the measurement less certain. With 452 photos the mean error is known to about ±2.7 m, with 113 photos to about ±5.5 m.
 - The curve is still falling at 100%, so more photos will help.
-- **After the final test**, the team can train once more with the test photos included: 1,134 photos instead of 871. Estimated from the curve, not measured: 1.2 to 1.8 m lower. The test score to report is the one measured before that.
+- **After the final test**, the team can train once more with the test photos included. On the earlier photo list that was 1,134 photos instead of 871. Estimated from the curve, not measured: 1.2 to 1.8 m lower. The test score to report is the one measured before that.
 
 ## Second blur check, after the model was chosen
 
@@ -255,7 +304,7 @@ The experiments up to number 12 were built and compared on the first photo list.
 
 On a visit left out of training, the set-aside photos lower the error by 1.0 m (range 0.4 to 1.6). Another set of seeds gave 0.6 m (range 0.1 to 1.2). On the usual validation photos almost all of the gain came from blurry photos taken within a minute of a measured photo, so it is not a real improvement there. Experiment 13 therefore trains on the set-aside photos, but skips those within 60 s of a held-out photo.
 
-**In the full run the gain disappeared.** Experiment 13 against experiment 12: −0.1 m on the usual validation photos (range −0.7 to +0.5) and −0.1 m on a visit left out (range −0.8 to +0.6). So `predict_gps` kept experiment 12, which never trains on a set-aside photo. Experiment 14 doesn't either. The gain in the table above was probably luck, because we tried several options on the same photos.
+**In the full run the gain disappeared.** Experiment 13 against experiment 12: −0.1 m on the usual validation photos (range −0.7 to +0.5) and −0.1 m on a visit left out (range −0.8 to +0.6). So `predict_gps` kept experiment 12, which never trains on a set-aside photo. Experiments 14 and 15 don't either. The gain in the table above was probably luck, because we tried several options on the same photos.
 
 ## People in the photos
 
@@ -271,7 +320,7 @@ If the model were misled by people, hiding them would lower the error. It rose s
 
 ## Old GPS positions
 
-While its owner walks, a phone can keep writing its previous position into new photos. In 506 of our 1,640 photos the phone had repeated the same position for more than 5 seconds. 493 of them are from the Galaxy S24 Ultra, out of its 790 photos.
+While its owner walks, a phone can keep writing its previous position into new photos. In 506 of our 1,788 photos the phone had repeated the same position for more than 5 seconds. 493 of them are from the Galaxy S24 Ultra, out of its 790 photos. None of the 148 new photos is among them.
 
 Photos of the same view, taken on the same visit by two phones, show the effect (pairs with at least 60 matching keypoints):
 
@@ -280,34 +329,9 @@ Photos of the same view, taken on the same visit by two phones, show the effect 
 | iPhone 16 and iPhone 18 Pro | 5 m | 9 m |
 | Galaxy S24 Ultra and an iPhone | 8–10 m | 36–38 m |
 
-These photos are skipped in training only (`MAX_GPS_AGE_S = 5`). Nothing is deleted, and validation and test keep all of theirs, so the comparison with the older experiments is fair. On validation photos with a recent position, the error is 1.2 to 1.4 m lower than on all of them.
+Experiments 9 to 14 skip these photos in training (`MAX_GPS_AGE_S = 5`), and experiment 15 corrects the positions it can. Nothing is deleted, and validation and test keep all of theirs, so the comparison with the older experiments is fair. On validation photos with a recent position, the error is 1.2 to 1.4 m lower than on all of them.
 
 **To decide before the final test:** 66 of the 248 test photos also have an old position. The team should agree whether to report them separately before anyone runs step 7.
-
-## Corrected Samsung positions (side test)
-
-Tested on 30 December, after experiment 14 had been chosen. `predict_gps` doesn't use it yet. The code is ready as experiment 15 and will come with the next training, if that training is better too.
-
-**The correction.** The Galaxy S24 Ultra writes a new position only about once a minute. Each photo with an old position is moved to the straight line between the phone's own positions before and after it, according to the time it was taken. A position counts as 10 s old when it first appears, a position that jumped is never used, and nothing is corrected when the two positions are more than 75 s apart. This brings back 98 to 260 training photos, depending on what is held out.
-
-The 10 s and 75 s were chosen on 53 pairs of a Samsung and an iPhone photo of the same view, not on the errors of a model. The average distance between the two photos of a pair was 25.3 m with the recorded positions and 12.1 m with the corrected ones.
-
-**Training with it.** Experiment 14 with two seeds. Errors are measured at the recorded positions, and the test set was not used.
-
-| Mean error | Photos | Experiment 14 | With corrected positions | Change (95% range) |
-|---|---:|---:|---:|---|
-| Validation photos | 452 | 16.9 m | **16.2 m** | −0.7 m (−1.5 to +0.1) |
-| Only those with a good position | 305 | 15.3 m | **14.5 m** | −0.8 m (−1.7 to 0.0) |
-| A visit left out of training | 1,392 | 29.0 m | **27.0 m** | −2.0 m (−3.3 to −0.9) |
-| Only those with a good position | 941 | 29.3 m | **27.2 m** | −2.1 m (−3.6 to −0.7) |
-
-On a visit left out the gain is more than chance. On the validation photos it is borderline.
-
-Experiment 14 is not exactly repeatable, so its column is the average of the original trainings and a repeat of all of them. That is why it says 29.0 m here and 29.1 m elsewhere.
-
-- **The correction helps, not only the extra photos.** In experiment 12, adding the same photos with their old positions did not lower the validation error (+0.2 m). With corrected positions it fell by 0.8 m. On a visit left out, the old positions gave −1.6 m and the corrected ones −2.4 m.
-- **Against leaks,** a corrected photo is not used if it lies in the square of a held-out photo of the same visit or within 5 m of one, shows the same view as one, or was corrected with the position of one.
-- **Where it is weaker.** Most of the gain on the validation photos comes from one of the four folds. One small visit, 58 photos on the night of 16 December, got worse by 3.6 m.
 
 ## Tried and left out
 
@@ -333,7 +357,7 @@ Measured on the first photo list with a faster version of the training loop, so 
 - **Stronger losses** also made the largest 5% of the errors slightly larger. A likely reason is that some training labels are wrong, and these losses follow them more closely.
 - **Attention pooling** did learn to focus (on about 80 to 125 of the 192 patches), but it did not generalise better with about 900 training photos.
 - **Re-ranking** used DINOv3 features. A network made for matching photos was not tried.
-- **Correcting positions** first looked better (18.3 m). The gain disappeared once corrected photos within 5 m of a validation photo were removed, so it came from near-duplicates. This first version ignored that a new position is already 10 s old, and also used positions that had jumped. A better version did help: see [Corrected Samsung positions](#corrected-samsung-positions-side-test).
+- **Correcting positions** first looked better (18.3 m). The gain disappeared once corrected photos within 5 m of a validation photo were removed, so it came from near-duplicates. This first version ignored that a new position is already 10 s old, and also used positions that had jumped. A better version did help: see [Experiment 15](#experiment-15-better-positions-and-new-photos).
 
 **Changes to the model, tried after experiment 12** (side test, 30 December, not in the notebooks). Compare each row with the first one:
 
@@ -363,19 +387,19 @@ Measured on the first photo list with a faster version of the training loop, so 
 
 **Tried after experiment 14** (side tests, 30 December):
 
-- **Leaving out photos whose GPS jumped** to a place nobody could have walked to in that time (17 photos, 11 of them used in training until now): 16.8 m instead of 16.9 m on validation, and 28.7 m instead of 29.1 m on a visit left out. Both changes are within the noise. The filter will still be part of the next training, because these positions are wrong.
+- **Leaving out photos whose GPS jumped** to a place nobody could have walked to in that time (17 photos, 11 of them used to train experiment 14): 16.8 m instead of 16.9 m on validation, and 28.7 m instead of 29.1 m on a visit left out. Both changes are within the noise. Experiment 15 still leaves them out, because these positions are wrong.
 - **Limiting how far apart the 20 similar photos may be.** We dropped the far or lonely ones, by a fixed distance or relative to their own spread, or gave them less weight. No version gave a real improvement, and several were worse. The far ones, about 12 of the 20, already carry only 22% of the weight. The spread does show how sure the model is: on a visit left out, the error is 23.6 m when the 20 photos lie close together (typically within 2 m of their middle), and 37.6 m when they are spread out (over 10 m).
 
 ## Limits
 
-- The methods were chosen on the same validation photos that they are scored on, so 16.9 m may be slightly optimistic. On the five new folds experiment 14 gained less (0.5 m) than on the usual ones (0.8 m). It also describes known conditions only: on a new day, expect an error closer to 29 m until we have photos from more days. The test set is split in the same way, so it will be optimistic too.
+- The methods were chosen on the same validation photos that they are scored on, so 15.4 m may be slightly optimistic. On the five new folds experiment 14 gained less (0.5 m) than on the usual ones (0.8 m). It also describes known conditions only: on a new day, expect an error closer to 25 m until we have photos from more days, and less by daylight in places we have photographed (17.5 m on the photos of 30 December). The test set is split in the same way, so it will be optimistic too.
 - The score that flags blurry photos was set on our own photos, and the 28 were found by one careful look by eye. A few blurry photos may remain.
-- We have only two large visits, one by day and one in the evening. Leaving one out is mostly a test of day against night, so a new day in similar light may be easier.
-- The gains of experiments 11 and 14 were repeated with other random starts, but on the same photos.
-- Experiment 14 looks at similar training photos, so it needs their positions. If the training photos change, the model file has to be saved again.
-- The far east of campus is still the weakest area.
+- We have only two large visits, one by day and one in the evening, and the new photos are only 148. Leaving one out is mostly a test of day against night, so a new day in similar light may be easier.
+- The gains of experiments 11 and 14 were repeated with other random starts, but on the same photos. Experiment 15 was trained once, with two random starts for every part.
+- Experiments 14 and 15 look at similar training photos, so they need their positions. If the training photos change, the model file has to be saved again.
+- The far east of campus is still the weakest area, and night photos are still harder than day photos (18.5 and 13.1 m).
 - The error depends on having training photos nearby. When same-visit training photos within 10 m of a validation photo were removed, instead of 5 m, the error of experiment 9 rose from 18.8 to 21.1 m.
-- The local notebook was run in full on real photos (NVIDIA RTX 4070 Laptop, about 37 minutes, most of it for experiment 14). The Colab notebook has the same training code, but the new experiments were tested there only with made-up data on a CPU. Experiment 14 will be slower on Colab's T4, which has no fast half precision that DINOv3 can use.
+- The local notebook was run in full on real photos (NVIDIA RTX 4070 Laptop, about 37 minutes, most of it for experiment 14). Experiment 15 was trained later with the code of the same notebook, without repeating the others. The Colab notebook has the same training code, but the new experiments were tested there only with made-up data on a CPU. Experiment 14 will be slower on Colab's T4, which has no fast half precision that DINOv3 can use.
 
 ## Reproduce
 
@@ -385,3 +409,5 @@ python scripts/make_report.py --data ~/GPS_local        # private HTML report wi
 python scripts/collect_results.py --runs ~/GPS_local/GPS_runs   # updates this folder and the README table
 python scripts/plot_results.py                          # redraws the two figures in this report
 ```
+
+Experiment 15 also reads `positions_by_hand.csv`, a private file next to the photos. Without it the training works too, but on slightly different photos.

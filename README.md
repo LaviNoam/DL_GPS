@@ -13,7 +13,7 @@ Final project for *Introduction to Deep Learning* (BGU).
 | Local metric coordinates | Trains in east/north metres around a fixed campus origin and converts back to lat/lon at the output | ✅ |
 | Retrieval baseline | DINOv2 embeddings, then nearest training images, then a kernel-weighted average of their GPS positions, then a residual correction head | ✅ experiments 3 and 5 |
 | Image ↔ GPS contrastive model (main method) | An image encoder and a location encoder trained to agree. Prediction scores a 1 m grid over the area, which also gives a probability heatmap | ❌ tested: 21 to 24 m, against 17.5 m for experiment 12 |
-| Heat-map model (used by `predict_gps`) | Scores every 6 m cell of campus from DINOv3 features. The last blocks of DINOv3 are trained on our photos, and the most similar training photos have a say | ✅ experiment 14, 16.9 m |
+| Heat-map model (used by `predict_gps`) | Scores every 6 m cell of campus from DINOv3 features. The last blocks of DINOv3 are trained on our photos, and the most similar training photos have a say | ✅ experiment 15, 15.4 m |
 | Geometric re-ranking | Re-ranks the retrieved images by keypoint matches that agree geometrically (SuperPoint + LightGlue) | 🚧 no clear gain with SIFT or DINOv3 matches; SuperPoint + LightGlue not tried yet |
 | Attention pooling | Learned attention over patch tokens, so the model weights buildings over people and cars | ❌ tested: no gain |
 | Night robustness | Real night photos plus synthetic low-light augmentation | ✅ experiments 8 to 15 |
@@ -168,7 +168,7 @@ Near that latitude, 0.00001° of latitude is about 1.11 m and 0.00001° of longi
 
 ## Inference
 
-`predict_gps` needs one file that is not in git: `gps_model.pt` (about 214 MB). Step 8 of the training notebook saves it in `GPS_runs/`. Copy it to `checkpoints/gps_model.pt` in this folder, or set the environment variable `GPS_MODEL` to its path. The DINOv3 weights (about 1.2 GB) are downloaded from Hugging Face on the first call, so that call needs internet.
+`predict_gps` needs one file that is not in git: `gps_model.pt` (about 217 MB). Step 8 of the training notebook saves it in `GPS_runs/`. Copy it to `checkpoints/gps_model.pt` in this folder, or set the environment variable `GPS_MODEL` to its path. The DINOv3 weights (about 1.2 GB) are downloaded from Hugging Face on the first call, so that call needs internet.
 
 ```python
 import numpy as np
@@ -180,9 +180,9 @@ image = np.array(photo.convert("RGB"))                     # (H, W, 3) uint8 RGB
 lat, lon = predict_gps(image)                              # np.float32 array of shape (2,)
 ```
 
-It uses experiment 14: the average heat map of two networks (one per random seed), multiplied by a map of where the most similar training photos were taken. It was trained on the photos outside the test set, without the blurry ones and those with an old GPS position. The file holds the features and positions of those photos, but no images and no photo names. A photo takes about 0.1 s on an RTX 4070 Laptop GPU and 1.4 s on a CPU, after loading.
+It uses experiment 15: the average heat map of two networks (one per random seed), multiplied by a map of where the most similar training photos were taken. It was trained on the photos outside the test set, without the blurry ones and those with a wrong GPS position that could not be corrected. The file holds the features and positions of those photos, but no images and no photo names. A photo takes about 0.1 s on an RTX 4070 Laptop GPU and 1.4 s on a CPU, after loading.
 
-**Check.** We ran `predict_gps` on the 452 original validation photos, each with networks that had not seen it. The mean error was 16.7 m. The training notebook gives 16.9 m, because it measures each network on its own instead of the average of both. These photos come from walks the model partly knows. When a whole visit was left out of training, the mean error was 29.1 m, so expect more than 16.7 m on a new day. Photos reduced to 384–1600 px gave about the same error, and at 224 px it was 0.9 m higher (98 photos). The photo has to be upright: when the rotation stored in the photo was ignored, the error on 65 turned photos rose from 15.6 to 17.6 m.
+**Check.** On the 452 validation photos, each predicted by two networks that had not seen it and combined as in `predict_gps`, the mean error is 15.3 m. The training notebook gives 15.4 m, because it measures each network on its own instead of the average of both. These photos come from walks the model partly knows. When a whole visit was left out of training, the mean error was 25.4 m, so expect more than 15.3 m on a new day. On 148 photos of a new day, by daylight and mostly in places we had photographed before, it was 17.5 m. With the model before this one (experiment 14), photos reduced to 384–1600 px gave about the same error, and at 224 px it was 0.9 m higher (98 photos). The photo has to be upright: when the rotation stored in the photo was ignored, the error on 65 turned photos rose from 15.6 to 17.6 m.
 
 🚧 A demo script for running inference on the train, validation and test images is still to come.
 
@@ -201,7 +201,7 @@ If you change the training code in one, change it in the other too. Small differ
 ### On Google Colab
 Open [`notebooks/train_gps_colab.ipynb`](https://colab.research.google.com/github/RennenGal/DL_GPS/blob/main/notebooks/train_gps_colab.ipynb) in Colab, choose a T4 GPU, then Runtime → Run all. It reads the original photos from `GPS_DATA/` directly, never changes them, and saves everything to `GPS_Project/GPS_runs/`. Only one person should run it at a time.
 
-Experiments 14 and 15 are the slow part: 18 training runs each, at about 90 seconds per run on an RTX 4070 Laptop. Expect several times that on a T4 (not measured). Every finished run is saved.
+Experiments 14 and 15 are the slow part: 20 training runs each. On an RTX 4070 Laptop a run takes about 90 seconds in experiment 14 and 2 minutes in experiment 15, which has more photos. Expect several times that on a T4 (not measured). Every finished run is saved.
 
 ### On your own computer
 1. Install PyTorch with CUDA from [pytorch.org](https://pytorch.org/get-started/locally/), then `pip install -r requirements.txt jupyterlab ipywidgets`.
@@ -259,29 +259,32 @@ Reconnect and choose Run all again. Photos are saved every 64, features every 25
 ## Results
 The full report, with the split, every experiment and what changed: [`results/REPORT.md`](results/REPORT.md).
 
+Experiments 1 to 14 were trained before the 148 photos of 30 December arrived, experiment 15 with them. The validation photos are the same for all.
+
 <!-- results:start -->
-Validation results, settings `6ae32835`, collected 2026-12-30. Errors are averaged over the 452 validation photos of all folds and every seed.
+Validation results, settings `6ae32835` and `203614bc`, collected 2026-12-30. Errors are averaged over the 452 validation photos of all folds and every seed.
 
-Lowest mean error: **`14_dinov3_tuned`**, 16.9 m.
+Lowest mean error: **`15_dinov3_corrected_gps`**, 15.4 m.
 
-| Experiment | Mean (m) | Median (m) | 90th pct (m) | < 5 m | < 10 m | < 20 m | Seed std (m) |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `1_mean` | 46.9 | 41.3 | 88.1 | 5% | 6% | 28% | – |
-| `2_resnet_mlp` | 25.5 | 22.4 | 48.4 | 5% | 16% | 43% | 0.2 |
-| `3_retrieval` | 23.6 | 19.5 | 44.6 | 3% | 17% | 52% | – |
-| `4_dino_mlp` | 21.3 | 18.4 | 37.1 | 6% | 21% | 54% | 0.1 |
-| `5_retrieval_residual` | 25.6 | 22.4 | 48.0 | 4% | 16% | 44% | 0.2 |
-| `6_anchors` | 24.7 | 20.4 | 45.1 | 3% | 12% | 49% | 0.4 |
-| `7_anchors_spatial` | 23.3 | 19.8 | 42.0 | 3% | 14% | 51% | 0.2 |
-| `8_dinov3` | 19.4 | 16.8 | 36.4 | 6% | 22% | 62% | 0.4 |
-| `9_dinov3_fresh_gps` | 18.7 | 16.2 | 34.0 | 7% | 23% | 65% | 0.1 |
-| `10_dinov3_combined` | 18.0 | 15.8 | 30.8 | 7% | 26% | 65% | 0.2 |
-| `11_dinov3_wide_map` | 17.2 | 14.8 | 30.5 | 9% | 29% | 66% | 0.1 |
-| `12_dinov3_light_removed` | 17.5 | 14.8 | 31.2 | 9% | 27% | 68% | 0.1 |
-| `13_dinov3_blurry_too` | 17.4 | 14.5 | 31.8 | 8% | 28% | 66% | 0.0 |
-| `14_dinov3_tuned` | 16.9 | 14.2 | 31.3 | 8% | 33% | 70% | 0.1 |
+| Experiment | Settings | Mean (m) | Median (m) | 90th pct (m) | < 5 m | < 10 m | < 20 m | Seed std (m) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `1_mean` | `6ae32835` | 46.9 | 41.3 | 88.1 | 5% | 6% | 28% | – |
+| `2_resnet_mlp` | `6ae32835` | 25.5 | 22.4 | 48.4 | 5% | 16% | 43% | 0.2 |
+| `3_retrieval` | `6ae32835` | 23.6 | 19.5 | 44.6 | 3% | 17% | 52% | – |
+| `4_dino_mlp` | `6ae32835` | 21.3 | 18.4 | 37.1 | 6% | 21% | 54% | 0.1 |
+| `5_retrieval_residual` | `6ae32835` | 25.6 | 22.4 | 48.0 | 4% | 16% | 44% | 0.2 |
+| `6_anchors` | `6ae32835` | 24.7 | 20.4 | 45.1 | 3% | 12% | 49% | 0.4 |
+| `7_anchors_spatial` | `6ae32835` | 23.3 | 19.8 | 42.0 | 3% | 14% | 51% | 0.2 |
+| `8_dinov3` | `6ae32835` | 19.4 | 16.8 | 36.4 | 6% | 22% | 62% | 0.4 |
+| `9_dinov3_fresh_gps` | `6ae32835` | 18.7 | 16.2 | 34.0 | 7% | 23% | 65% | 0.1 |
+| `10_dinov3_combined` | `6ae32835` | 18.0 | 15.8 | 30.8 | 7% | 26% | 65% | 0.2 |
+| `11_dinov3_wide_map` | `6ae32835` | 17.2 | 14.8 | 30.5 | 9% | 29% | 66% | 0.1 |
+| `12_dinov3_light_removed` | `6ae32835` | 17.5 | 14.8 | 31.2 | 9% | 27% | 68% | 0.1 |
+| `13_dinov3_blurry_too` | `6ae32835` | 17.4 | 14.5 | 31.8 | 8% | 28% | 66% | 0.0 |
+| `14_dinov3_tuned` | `6ae32835` | 16.9 | 14.2 | 31.3 | 8% | 33% | 70% | 0.1 |
+| `15_dinov3_corrected_gps` | `203614bc` | 15.4 | 12.1 | 30.0 | 10% | 38% | 74% | 0.3 |
 
-Split: TEST 248, TRAIN 940, fold1 98, fold2 131, fold3 102, fold4 121, set aside 450 photos (see `results/split.csv`).
+Split: TEST 248, TRAIN 1088, fold1 98, fold2 131, fold3 102, fold4 121, set aside 450 photos (see `results/split.csv`).
 
 Final test: not run yet.
 <!-- results:end -->
