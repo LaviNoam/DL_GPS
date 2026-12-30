@@ -28,6 +28,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from geoloc.geo import latlon_to_en  # noqa: E402
+from geoloc.quality import load_decisions  # noqa: E402
 
 FIRST_NEW = 8  # experiments numbered from here on are the improved version
 ZONES = {"1 far west": "מערב רחוק", "2 west": "מערב", "3 centre": "מרכז", "4 east": "מזרח", "5 far east": "מזרח רחוק"}
@@ -61,6 +62,8 @@ def load_photos(runs: Path) -> pd.DataFrame:
             rows += json.loads(f.read("meta.json"))
     meta = pd.DataFrame(rows).drop_duplicates("name").set_index("name")
     split = pd.read_csv(runs / "split.csv").set_index("name")
+    if "aside" in split:  # photos set aside as blurry are only used for training, never measured
+        split = split[~split.aside]
     meta = meta.join(split[["fold", "block", "visit"]], how="inner")
     en = latlon_to_en(meta.lat, meta.lon)
     meta["east"], meta["north"] = en[:, 0], en[:, 1]
@@ -200,6 +203,58 @@ def gallery(runs: Path, meta: pd.DataFrame, p: pd.DataFrame) -> str:
         for n, r in p.iterrows()) + "</div>"
 
 
+def unseen_visits(runs: Path, settings: str) -> str:
+    """Errors on visits that were left out of training, if the notebook measured them."""
+    path = runs / f"unseen_visit_{settings}.csv"
+    if not path.exists():
+        return ""
+    rows = pd.read_csv(path)
+    names = sorted(rows.experiment.unique(), key=number)
+    n = rows.groupby("visit").name.nunique()
+    means = rows.pivot_table(index="visit", columns="experiment", values="err")[names]
+    body = [[f'<span dir="ltr">{esc(v)}</span>', n[v], *(f"{x:.1f}" for x in r)] for v, r in means.iterrows()]
+    body.append(["כל התמונות", n.sum(), *(f"{rows[rows.experiment == e].err.mean():.1f}" for e in names)])
+    head = ["הסיבוב שהוצא", "תמונות", *(f'<span dir="ltr">{esc(e)}</span> (מ׳)' for e in names)]
+    return ("<h2>סיבוב צילום שהמודל לא ראה</h2><p>בכל פעם סיבוב שלם (תאריך, יום או לילה) יוצא מהאימון, והשגיאה נמדדת על התמונות שלו. "
+            "זה מבחן קשה יותר מה-validation הרגיל, וקרוב יותר לתמונה מיום חדש. תמונות ה-test לא נמדדות.</p>"
+            f'<div class="card">{table(head, body, len(body) - 1)}</div>')
+
+
+def second_check(runs: Path) -> str:
+    """The second look for blurry photos: how many were found, and what they change (if it was measured)."""
+    split = pd.read_csv(runs / "split.csv").set_index("name")
+    decisions = load_decisions()
+    if "aside" not in split or not decisions:
+        return ""
+    made = pd.Series(decisions).reindex(split.index).fillna("fine")
+    groups = (("מרוחות או מטושטשות מאוד", "blurry"), ("מטושטשות קצת", "light"), ("תקינות", "fine"))
+    body = [[label, *((made[split.aside == a] == k).sum() for a in (False, True)), (made == k).sum()] for label, k in groups]
+    out = ("<h2>סינון חוזר לתמונות מטושטשות</h2><p>הסינון הזה נעשה <b>אחרי</b> שנבחר המודל שחזה הכי טוב. הסינון הראשון פספס תמונות לילה מרוחות, "
+           "ולכן נבדקו שוב כל התמונות בעין, בלי לראות מה המודל חזה ולאיזה חלק התמונה שייכת. אחר כך כל הניסויים אומנו ונמדדו מחדש. "
+           "תמונות שהופרדו לא נמדדות לעולם. רק ניסוי 13 משתמש בהן, ורק לאימון, כדי לבדוק אם הן עוזרות.</p>"
+           f'<div class="card">{table(["מה רואים בתמונה", "בשימוש", "הופרדו", "סך הכול"], body)}</div>')
+    if (runs / "blur_check.csv").exists():
+        rows = pd.read_csv(runs / "blur_check.csv")
+        out += ("<p>מה קורה לשגיאה כשמשנים רק את תמונות האימון (מטרים, ממוצע של 6 אימונים, לפני שהתמונות המרוחות הוצאו מהמדידה):</p>"
+                f'<div class="card">{table(list(rows.columns), [[r[0], *(f"{v:.1f}" for v in r[1:])] for r in rows.values.tolist()])}</div>')
+    return out
+
+
+def saved_model(runs: Path, settings: str) -> str:
+    """Which model predict_gps uses, and whether it was trained on the same photo list as the results in this report."""
+    path = runs / "gps_model.pt"
+    if not path.exists():
+        return ""
+    import torch
+
+    m = torch.load(path, map_location="cpu", weights_only=True)
+    fits = "אותן הגדרות ואותה רשימת תמונות כמו בדוח הזה" if m["settings"] == settings else (
+        "<b>לא תואם לדוח הזה: הוא אומן על רשימת תמונות או הגדרות אחרות, וצריך לשמור אותו מחדש</b>")
+    count = f" אומן על {m['photos']:,} תמונות." if "photos" in m else ""
+    return (f'<p>המודל ש-<span dir="ltr">predict_gps</span> משתמש בו: <span dir="ltr">{esc(m["experiment"])}</span> '
+            f'(<span dir="ltr">{esc(m["settings"])}</span>), {fits}.{count}</p>')
+
+
 def build(runs: Path) -> str:
     meta = load_photos(runs)
     rows, settings = load_results(runs, meta)
@@ -265,13 +320,16 @@ def build(runs: Path) -> str:
 <h1>דוח תוצאות: מיקום לפי תמונה</h1>
 <p>{time.strftime("%d.%m.%Y %H:%M")} · {len(meta):,} תמונות · נמדד על {len(val)} תמונות validation · השיטה הטובה ביותר: <span dir="ltr">{esc(final)}</span></p>
 <div class="tiles">{tiles}</div>
-<p style="margin-top:10px">השגיאה היא המרחק במטרים בין המיקום שהמודל חזה למיקום שרשום בתמונה. נמוך יותר = טוב יותר. ה-test נעול ולא נמדד כאן.</p>{test_note}
+<p style="margin-top:10px">השגיאה היא המרחק במטרים בין המיקום שהמודל חזה למיקום שרשום בתמונה. נמוך יותר = טוב יותר. ה-test נעול ולא נמדד כאן.</p>{test_note}{saved_model(runs, settings)}
 <h2>כל השיטות</h2><div class="card">{kinds}{bars(t)}</div><div class="card">{table(head, body, 0)}</div>
 <h2>כמה תמונות מאותרות בתוך כל מרחק</h2><p>ככל שהקו עולה מהר יותר, המודל מדויק יותר.</p><div class="card">{legend}{curve(series)}</div>
 <h2>איפה המודל חזק וחלש</h2><p>שגיאה ממוצעת של השיטה הטובה ביותר. בקבוצות עם מעט תמונות המספר פחות אמין.</p><div class="card">{table(group_head, groups)}</div>
+{unseen_visits(runs, settings)}
+{second_check(runs)}
 <h2>איך הנתונים חולקו</h2>
 <p>{'שני הקודים משתמשים בדיוק באותה חלוקה, ולכן ההשוואה ביניהם הוגנת. ' if new else ''}תמונות מאותו סיבוב (תאריך + יום/לילה) באותו ריבוע של 15 מטר תמיד נשארות יחד. ארבעת חלקי ה-validation מתחלפים: בכל פעם אחד נמדד, והאחרים מצטרפים ל-train.
-תמונות מאותו סיבוב במרחק של פחות מ-5 מטר מהתמונות הנמדדות יוצאות מה-train.</p>
+תמונות מאותו סיבוב במרחק של פחות מ-5 מטר מהתמונות הנמדדות יוצאות מה-train.
+מניסוי 9 והלאה יוצאות מה-train גם תמונות שהטלפון רשם בהן מיקום ישן (יותר מ-5 שניות). ב-validation וב-test הן נשארות.</p>
 <div class="card">{table(["קבוצה", "תמונות", "אחוז", "יום", "לילה", *map(esc, phones)], split)}</div>
 <div class="card">{key([("--c1", f"Train ({n_part.get('Train', 0)})"), ("--c2", f"Validation ({n_part.get('Validation', 0)})"), ("--c3", f"Test ({n_part.get('Test', 0)})")])}{split_map(meta)}</div>
 <p>תמונות לפי סיבוב צילום וטלפון:</p>

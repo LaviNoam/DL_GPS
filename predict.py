@@ -6,11 +6,15 @@ Spec (Final Instructions, "Evaluation API Specification"):
 """
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import numpy as np
 
 from geoloc.geo import en_to_latlon
 
 _MODEL = None
+MODEL_FILE = Path(__file__).resolve().parent / "checkpoints" / "gps_model.pt"  # not in git; GPS_MODEL overrides it
 
 
 def _check_input(image: np.ndarray) -> None:
@@ -32,11 +36,18 @@ def check_output(pred: np.ndarray) -> None:
 
 
 def _load_model():
-    """Load the trained model once (weights are downloaded on first use)."""
+    """Load the trained model once. The DINOv3 weights are downloaded on first use."""
     global _MODEL
     if _MODEL is None:
-        # TODO: load the final model and its gallery once training exists.
-        raise NotImplementedError("No trained model yet: training is not implemented.")
+        path = Path(os.environ.get("GPS_MODEL", MODEL_FILE))
+        if not path.exists():
+            raise FileNotFoundError(
+                f"No trained model at {path}. Copy gps_model.pt there from GPS_runs/ (step 8 of the training notebook "
+                "saves it), or set GPS_MODEL to its path."
+            )
+        from geoloc.model import GpsModel  # imported here because loading PyTorch is slow
+
+        _MODEL = GpsModel(path)
     return _MODEL
 
 

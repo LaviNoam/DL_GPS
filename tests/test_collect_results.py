@@ -17,8 +17,9 @@ def fake_runs(tmp_path, final=True):
     old = runs / "summary_old11111.csv"
     old.write_text(HEADER + "1_mean,99,,99,99,0,0,0,99,99\n")
     os.utime(old, (1, 1))  # older than the next one
-    (runs / "summary_new22222.csv").write_text(
-        HEADER + "1_mean,40.2,,35.0,80.1,2.0,10.5,30.0,38,45\n"
+    (runs / "summary_new22222.csv").write_text(  # the notebook sorts by name, so 10 comes before 5
+        HEADER + "10_dinov3_combined,12.3,0.1,9.9,20.0,20.0,50.0,80.0,11,14\n"
+                 "1_mean,40.2,,35.0,80.1,2.0,10.5,30.0,38,45\n"
                  "5_retrieval_residual,9.84,0.31,7.2,18.0,30.1,61.6,90.2,9,12\n")
     if final:
         (runs / "FINAL_TEST.json").write_text(json.dumps({
@@ -34,7 +35,7 @@ def fake_runs(tmp_path, final=True):
 def test_collect_copies_files_and_fills_readme(tmp_path):
     runs, readme = fake_runs(tmp_path)
     out = collect(runs, results=tmp_path / "results", readme=readme)
-    assert out == {"settings": "new22222", "experiments": 2, "split": True, "final": True}
+    assert out == {"settings": "new22222", "experiments": 3, "split": True, "final": True}
 
     res = tmp_path / "results"
     assert (res / "split.csv").read_text() == (runs / "split.csv").read_text()
@@ -47,6 +48,8 @@ def test_collect_copies_files_and_fills_readme(tmp_path):
     assert "settings `new22222`" in text and "the 2 validation photos" in text
     assert "| `5_retrieval_residual` | 9.8 | 7.2 | 18.0 | 30% | 62% | 90% | 0.3 |" in text
     assert "| `1_mean` | 40.2 |" in text and "| – |" in text  # no seed std for 1_mean
+    assert "Lowest mean error: **`5_retrieval_residual`**, 9.8 m." in text
+    assert text.index("| `1_mean`") < text.index("| `5_retrieval_residual`") < text.index("| `10_dinov3_combined`")
     assert "**Final test**" in text and "58% within 10 m" in text
     assert text.startswith("# Title") and text.endswith("## Tests\n")
 

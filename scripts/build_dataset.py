@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from geoloc.exif import IMAGE_EXTENSIONS, is_four_by_three, read_photo  # noqa: E402
 from geoloc.geo import latlon_to_en  # noqa: E402
+from geoloc.quality import load_decisions  # noqa: E402
 
 try:
     from tqdm import tqdm
@@ -69,6 +70,7 @@ def build(raw_dirs: list[Path], out: Path, max_side: int, quality: int,
 
     gt_rows, meta_rows, skipped = [], [], []
     used: set[str] = set()
+    decisions = load_decisions()
 
     for src in tqdm(find_photos(raw_dirs), desc="photos"):
         try:
@@ -77,6 +79,9 @@ def build(raw_dirs: list[Path], out: Path, max_side: int, quality: int,
             skipped.append({"source_path": str(src), "reason": f"unreadable: {exc}"})
             continue
 
+        if decisions.get(src.name) == "blurry":
+            skipped.append({"source_path": str(src), "reason": "blurry (checked by eye)"})
+            continue
         if not meta.has_gps:
             skipped.append({"source_path": str(src), "reason": "no GPS in EXIF"})
             continue

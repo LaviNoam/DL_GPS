@@ -3,7 +3,7 @@ import csv
 import numpy as np
 from PIL import Image, ImageFilter
 
-from geoloc.quality import blur_metrics, sharpness, to_gray
+from geoloc.quality import blur_metrics, load_decisions, sharpness, to_gray
 from scripts.quality_check import run
 from test_exif_and_build import LAT, LON, make_exif
 
@@ -32,25 +32,32 @@ def motion_blur(img: Image.Image, length: int = 25) -> Image.Image:
 
 
 def test_sharp_photo_passes():
-    assert blur_metrics(to_gray(textured()))["blur_score"] > 1.0
+    assert blur_metrics(textured())["blur_score"] > 1.0
 
 
 def test_defocus_blur_is_caught():
     blurred = textured().filter(ImageFilter.GaussianBlur(6))
-    m = blur_metrics(to_gray(blurred))
+    m = blur_metrics(blurred)
     assert m["blur_score"] < 1.0
-    assert m["detail_ratio"] < blur_metrics(to_gray(textured()))["detail_ratio"]
+    assert m["edge_sharpness"] < blur_metrics(textured())["edge_sharpness"]
 
 
-def test_motion_blur_is_caught_by_direction_balance():
-    m = blur_metrics(to_gray(motion_blur(textured())))
-    assert m["blur_score"] < 1.0
-    assert m["direction_balance"] < 0.7
+def test_motion_blur_is_caught_even_when_the_photo_is_noisy_or_dark():
+    """Night photos: camera shake plus grain. Grain must not count as sharp detail."""
+    smeared = np.asarray(motion_blur(textured()), dtype=float)
+    noise = np.random.default_rng(0).normal(0, 12, smeared.shape[:2])[..., None]
+    for img in (smeared, smeared + noise, smeared * 0.4 + noise / 2):
+        assert blur_metrics(Image.fromarray(img.clip(0, 255).astype(np.uint8)))["blur_score"] < 1.0
+
+
+def test_a_dark_sharp_photo_is_not_blurry():
+    dark = (np.asarray(textured()) * 0.3).astype(np.uint8)
+    assert blur_metrics(Image.fromarray(dark))["blur_score"] > 1.0
 
 
 def test_flat_image_is_not_judged():
     flat = Image.new("RGB", (800, 600), (128, 128, 128))
-    assert blur_metrics(to_gray(flat))["textured_tiles"] == 0
+    assert blur_metrics(flat)["textured_tiles"] == 0
 
 
 def test_smooth_sky_does_not_count_as_blur():
@@ -117,6 +124,24 @@ def test_blur_review_moves_only_blurry_and_is_skipped_next_time(tmp_path):
     rows = run([raw], tmp_path / "qc", blur_threshold=1.0, max_gps_error=15,
                thumbnails=False, blur_review=True)
     assert len(rows) == 2 and not any(r.get("moved_to") for r in rows)
+
+
+def test_a_decision_made_by_eye_overrides_the_score(tmp_path):
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    save(textured(seed=1), raw / "sharp.jpg")
+    for name in ("soft_but_kept.jpg", "soft.jpg"):
+        save(textured(seed=2).filter(ImageFilter.GaussianBlur(6)), raw / name)
+    rows = run([raw], tmp_path / "qc", blur_threshold=1.0, max_gps_error=15, thumbnails=False, blur_review=True,
+               decisions={"sharp.jpg": "blurry", "soft_but_kept.jpg": "light"})
+    assert len(rows) == 3
+    assert {p.name for p in (raw / "blur_review").iterdir()} == {"sharp.jpg", "soft.jpg"}
+    assert (raw / "soft_but_kept.jpg").exists()
+
+
+def test_the_saved_decisions_are_valid():
+    decisions = load_decisions()
+    assert decisions and set(decisions.values()) <= {"blurry", "light", "fine"}
 
 
 def test_build_dataset_skips_blur_review(tmp_path):

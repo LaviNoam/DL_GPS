@@ -61,12 +61,15 @@ def results_markdown(summary_rows: list[dict], settings_id: str, split_counts: d
                      final: dict | None) -> str:
     n_val = sum(v for k, v in split_counts.items() if k.startswith("fold"))
     over = f"the {n_val} validation photos" if n_val else "the validation photos"
+    best = min(summary_rows, key=lambda r: float(r["mean"]))
     lines = [f"Validation results, settings `{settings_id}`, collected {date.today():%Y-%m-%d}. "
              f"Errors are averaged over {over} of all folds and every seed.",
              "",
+             f"Lowest mean error: **`{best['experiment']}`**, {float(best['mean']):.1f} m.",
+             "",
              "| Experiment | " + " | ".join(h for _, h in COLUMNS) + " |",
              "|---|" + "---:|" * len(COLUMNS)]
-    for r in summary_rows:
+    for r in sorted(summary_rows, key=lambda r: int(r["experiment"].split("_")[0])):
         cells = [_fmt(r.get(c), c.endswith("%")) for c, _ in COLUMNS]
         lines.append(f"| `{r['experiment']}` | " + " | ".join(cells) + " |")
     if split_counts:
@@ -104,7 +107,8 @@ def collect(runs: Path, settings_id: str | None = None, results: Path = RESULTS,
         shutil.copyfile(runs / "split.csv", results / "split.csv")
         with open(runs / "split.csv", newline="", encoding="utf-8") as f:
             for r in csv.DictReader(f):
-                counts[r["fold"]] = counts.get(r["fold"], 0) + 1
+                part = "set aside" if r.get("aside") == "True" else r["fold"]
+                counts[part] = counts.get(part, 0) + 1
 
     final = None
     if (runs / "FINAL_TEST.json").exists():
