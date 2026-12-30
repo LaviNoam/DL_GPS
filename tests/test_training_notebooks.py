@@ -84,7 +84,7 @@ def test_both_notebooks_use_the_same_settings():
     colab, local = (constants(n) for n in NAMES)
     for k in ["BUFFER_M", "SEEDS", "EPOCHS", "N_COPIES", "COPY_SHARE", "INPUT_DROPOUT", "MAX_GPS_AGE_S", "CELL_M", "HEAT_M",
               "WIDE_CELL_M", "WIDE_HEAT_M", "RETAKE_S", "METHODS", "FRESH_ONLY", "LIGHT_REMOVED", "WITH_ASIDE", "UNSEEN",
-              "FINAL_EXPERIMENT"]:
+              "FINAL_EXPERIMENT", "TUNED_EPOCHS", "TUNED_LR", "TUNED_COPIES", "TUNED_SEEDS", "TUNED", "BACKBONE", "TOKEN_SCALE"]:
         assert colab[k] == local[k], f"{k} differs between the notebooks"
 
 
@@ -92,9 +92,12 @@ def test_both_notebooks_train_the_same_way():
     colab, local = (functions(n) for n in NAMES)
     same = ["assign_split", "train_indices", "seconds_since_gps_update", "load_view", "train_predict", "pick_copies",
             "dinov3_direct", "dinov3_heatmap", "dinov3_wide_map", "dinov3_combined", "direct_regression",
-            "anchor_regression", "light_direction", "remove_light"]
+            "anchor_regression", "light_direction", "remove_light", "random_copies", "map_cells", "map_target", "map_loss",
+            "is_sideways", "get_tokens", "tuned_features", "seeds"]
     for f in same:
         assert colab[f] == local[f], f"{f} differs between the notebooks"
+    progress = "        if ON_EPOCH:\n            ON_EPOCH(epoch + 1, TUNED_EPOCHS, history[-1])\n"  # only on your own computer
+    assert colab["dinov3_tuned"] == local["dinov3_tuned"].replace(progress, "")
 
 
 @pytest.mark.parametrize("name", NAMES)
