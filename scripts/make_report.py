@@ -28,9 +28,11 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from geoloc.geo import latlon_to_en  # noqa: E402
+from geoloc.gps_fix import correct_positions, first_with_position  # noqa: E402
 from geoloc.quality import load_decisions  # noqa: E402
 
 FIRST_NEW = 8  # experiments numbered from here on are the improved version
+MAX_GPS_AGE_S = 5  # a position that a phone repeats for longer than this is old, as in the training notebooks
 ZONES = {"1 far west": "מערב רחוק", "2 west": "מערב", "3 centre": "מרכז", "4 east": "מזרח", "5 far east": "מזרח רחוק"}
 esc = html.escape
 
@@ -45,7 +47,7 @@ p,.note{color:var(--ink2);margin:4px 0 12px;max-width:75ch}.card{background:var(
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{padding:7px 10px;text-align:start;border-bottom:1px solid var(--grid);white-space:nowrap}
 th{color:var(--ink2);font-weight:500;font-size:13px}tr.best td{font-weight:600}.key{display:flex;gap:18px;flex-wrap:wrap;color:var(--ink2);font-size:13px;margin-bottom:6px}
 .key i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-inline-end:6px;vertical-align:-1px}svg{display:block;width:100%;height:auto;direction:ltr}svg text{fill:var(--ink2);font:12px system-ui,sans-serif}
-.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}.photos img{width:100%;border-radius:6px;display:block}.photos figure{margin:0;font-size:12px;color:var(--ink2)}.photos b{color:var(--ink);font-size:14px}
+.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}.photos img{width:100%;border-radius:6px;display:block}.photos figure{margin:0;font-size:12px;color:var(--ink2)}.photos b{color:var(--ink);font-size:14px}.photos .wrong{color:var(--c2)}
 #tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--card);padding:5px 9px;border-radius:6px;font-size:13px;display:none;z-index:9;max-width:300px}[data-t]:hover{opacity:.7}
 """
 JS = """
@@ -55,6 +57,25 @@ tip.textContent=t.dataset.t;tip.style.display='block';tip.style.left=Math.min(e.
 """
 
 
+def wrong_positions(photos: pd.DataFrame, by_hand: Path) -> pd.DataFrame:
+    """Photos whose recorded position is known to be wrong: the reason, and where they were probably taken (NaN = not known)."""
+    en, when = latlon_to_en(photos.lat, photos.lon), pd.to_datetime(photos.time, format="%Y:%m:%d %H:%M:%S").to_numpy()
+    age = np.zeros(len(photos))
+    for rows in photos.groupby(["phone", "visit"]).indices.values():
+        rows = rows[np.argsort(when[rows], kind="stable")]
+        new = first_with_position(en[rows])
+        age[rows] = (when[rows] - when[rows][np.flatnonzero(new)[np.cumsum(new) - 1]]) / np.timedelta64(1, "s")
+    fix = correct_positions(en, when, photos.phone, photos.visit, age > MAX_GPS_AGE_S).set_index(photos.index)
+    out = pd.DataFrame({"wrong": np.select([fix.jumped, age > MAX_GPS_AGE_S], ["ה-GPS קפץ", "הטלפון רשם מיקום ישן"], ""),
+                        "right_east": fix.east.where(fix.corrected), "right_north": fix.north.where(fix.corrected)}, index=photos.index)
+    if by_hand.exists():
+        hand = pd.read_csv(by_hand).set_index("name")
+        hand = hand[hand.index.isin(out.index)]
+        out.loc[hand.index, ["right_east", "right_north"]] = latlon_to_en(hand.lat, hand.lon)
+        out.loc[hand.index[out.wrong[hand.index] == ""], "wrong"] = "לפי שלטי הבניינים"
+    return out
+
+
 def load_photos(runs: Path) -> pd.DataFrame:
     rows = []
     for z in sorted((runs / "photos").glob("*.zip")):
@@ -62,6 +83,7 @@ def load_photos(runs: Path) -> pd.DataFrame:
             rows += json.loads(f.read("meta.json"))
     meta = pd.DataFrame(rows).drop_duplicates("name").set_index("name")
     split = pd.read_csv(runs / "split.csv").set_index("name")
+    meta = meta.join(wrong_positions(meta.join(split[["visit"]], how="inner"), runs.parent / "GPS_DATA" / "positions_by_hand.csv"))
     if "aside" in split:  # photos set aside as blurry are only used for training, never measured
         split = split[~split.aside]
     meta = meta.join(split[["fold", "block", "visit"]], how="inner")
@@ -74,21 +96,29 @@ def load_photos(runs: Path) -> pd.DataFrame:
     return meta
 
 
-def load_results(runs: Path, meta: pd.DataFrame) -> tuple[pd.DataFrame, str]:
-    """One row per experiment, seed and validation photo, from the most recent settings only."""
-    files = list((runs / "results").glob("*.json"))
+def load_results(runs: Path) -> tuple[pd.DataFrame, str]:
+    """One row per experiment, seed and validation photo, and the most recent settings.
+
+    An experiment that was not repeated with these settings comes from its own last run, if the validation photos are the same.
+    """
+    files = sorted((runs / "results").glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not files:
         sys.exit(f"No results in {runs / 'results'}. Run scripts/run_training.py first.")
-    settings = max(files, key=lambda p: p.stat().st_mtime).stem.split("__")[-1]
+    settings = files[0].stem.split("__")[-1]
     parts = []
     for f in files:
-        if f.stem.split("__")[-1] != settings:
-            continue
         r = json.loads(f.read_text())
         pred = np.array(r["pred"])
-        parts.append(pd.DataFrame({"experiment": r["experiment"], "seed": r["seed"], "name": r["names"],
+        parts.append(pd.DataFrame({"experiment": r["experiment"], "run": f.stem.split("__")[-1], "seed": r["seed"], "name": r["names"],
                                    "err": r["error_m"], "east": pred[:, 0], "north": pred[:, 1]}))
-    return pd.concat(parts, ignore_index=True), settings
+    rows = pd.concat(parts, ignore_index=True)
+    photos = {k: set(g) for k, g in rows.set_index(["experiment", "run"]).name.groupby(level=[0, 1])}
+    measured = set().union(*(v for (_, run), v in photos.items() if run == settings))
+    keep = {}  # the newest files come first
+    for e, run in rows[["experiment", "run"]].drop_duplicates().itertuples(index=False):
+        if run == settings or (e not in keep and photos[e, run] == measured):
+            keep[e] = run
+    return rows[rows.run == rows.experiment.map(keep)].reset_index(drop=True), settings
 
 
 def number(experiment: str) -> int:
@@ -163,34 +193,40 @@ def split_map(meta: pd.DataFrame) -> str:
     _, X, Y = campus(meta, "")
     color = {"Train": "--c1", "Validation": "--c2", "Test": "--c3"}
     dots = "".join(
-        f'<circle cx="{X(r.east):.1f}" cy="{Y(r.north):.1f}" r="4" fill="var({color[r.part]})" stroke="var(--card)" '
-        f'data-t="{esc(f"{r.Index}: {r.part}, {r.period}, {r.phone}")}"/>'
+        f'<circle cx="{X(r.east):.1f}" cy="{Y(r.north):.1f}" r="{"3.5" if r.wrong else "4"}" '
+        + (f'fill="var(--card)" stroke="var({color[r.part]})" stroke-width="1.5" ' if r.wrong else f'fill="var({color[r.part]})" stroke="var(--card)" ')
+        + f'data-t="{esc(f"{r.Index}: {r.part}, {r.period}, {r.phone}" + (f" (המיקום הרשום שגוי: {r.wrong})" if r.wrong else ""))}"/>'
         for p in ("Train", "Validation", "Test") for r in meta[meta.part == p].itertuples())
     return campus(meta, dots)[0]
 
 
 def error_map(meta: pd.DataFrame, p: pd.DataFrame) -> str:
-    """A line from every true position to its predicted position."""
+    """A line from every recorded position to its predicted position. Dashed, with an empty circle: the recorded position is wrong."""
+    full, hollow = 'fill="var(--c1)" stroke="var(--card)"', 'fill="var(--card)" stroke="var(--c1)" stroke-width="1.5"'
     both = pd.concat([meta[["east", "north"]], p[["east", "north"]]])
     _, X, Y = campus(both, "")
     true = meta.loc[p.index]
-    lines = "".join(f'<line x1="{X(a):.1f}" y1="{Y(b):.1f}" x2="{X(c):.1f}" y2="{Y(d):.1f}" stroke="var(--axis)"/>'
-                    for a, b, c, d in zip(true.east, true.north, p.east, p.north))
+    lines = "".join(f'<line x1="{X(a):.1f}" y1="{Y(b):.1f}" x2="{X(c):.1f}" y2="{Y(d):.1f}" stroke="var(--axis)"{" stroke-dasharray=\'4 4\'" if w else ""}/>'
+                    for a, b, c, d, w in zip(true.east, true.north, p.east, p.north, true.wrong))
     dots = "".join(
         f'<circle cx="{X(c):.1f}" cy="{Y(d):.1f}" r="4" fill="var(--c2)" stroke="var(--card)" data-t="{t}"/>'
-        f'<circle cx="{X(a):.1f}" cy="{Y(b):.1f}" r="4" fill="var(--c1)" stroke="var(--card)" data-t="{t}"/>'
-        for a, b, c, d, t in ((*v, esc(f"{n}: טעות של {e:.0f} מ׳"))
-                              for *v, n, e in zip(true.east, true.north, p.east, p.north, p.index, p.err)))
+        f'<circle cx="{X(a):.1f}" cy="{Y(b):.1f}" r="{"3.5" if w else "4"}" {hollow if w else full} data-t="{t}"/>'
+        for a, b, c, d, w, t in ((*v, w, esc(f"{n}: טעות של {e:.0f} מ׳" + (f" (המיקום הרשום שגוי: {w})" if w else "")))
+                                 for *v, w, n, e in zip(true.east, true.north, p.east, p.north, true.wrong, p.index, p.err)))
     return campus(both, lines + dots)[0]
 
 
 def thumbnail(runs: Path, name: str) -> str:
     from PIL import Image
 
-    path = runs / "work" / "images" / f"{name}.jpg"
-    if not path.exists():
+    im = None
+    for z in (runs / "photos").glob("*.zip"):
+        with zipfile.ZipFile(z) as f:
+            if f"{name}.jpg" in f.namelist():
+                im = Image.open(io.BytesIO(f.read(f"{name}.jpg")))
+                break
+    if im is None:
         return ""
-    im = Image.open(path)
     im.thumbnail((300, 300))
     buf = io.BytesIO()
     im.save(buf, "JPEG", quality=75)
@@ -199,8 +235,16 @@ def thumbnail(runs: Path, name: str) -> str:
 
 def gallery(runs: Path, meta: pd.DataFrame, p: pd.DataFrame) -> str:
     return '<div class="photos">' + "".join(
-        f'<figure><img src="{thumbnail(runs, n)}" alt=""><b>{r.err:.0f} מ׳</b><br>{esc(meta.period[n])}, {esc(meta.zone[n])}<br>{esc(n)}</figure>'
+        f'<figure><img src="{thumbnail(runs, n)}" alt=""><b>{r.err:.0f} מ׳</b><br>{esc(meta.period[n])}, {esc(meta.zone[n])}<br><bdi>{esc(n)}</bdi>{label_note(meta.loc[n], r)}</figure>'
         for n, r in p.iterrows()) + "</div>"
+
+
+def label_note(photo: pd.Series, prediction: pd.Series) -> str:
+    """For a photo with a wrong recorded position: why it is wrong, and how far the prediction is from the corrected one."""
+    if not photo.wrong:
+        return ""
+    d = np.hypot(prediction.east - photo.right_east, prediction.north - photo.right_north)
+    return f'<br><span class="wrong">המיקום הרשום שגוי: {esc(photo.wrong)}.' + (f" מהמיקום המתוקן: {d:.0f}\u00a0מ׳" if np.isfinite(d) else "") + "</span>"
 
 
 def unseen_visits(runs: Path, settings: str) -> str:
@@ -209,13 +253,20 @@ def unseen_visits(runs: Path, settings: str) -> str:
     if not path.exists():
         return ""
     rows = pd.read_csv(path)
-    names = sorted(rows.experiment.unique(), key=number)
+    photos = rows.groupby("visit").name.agg(set)
+    for p in sorted(runs.glob("unseen_visit_*.csv"), key=lambda p: p.stat().st_mtime, reverse=True):
+        older = pd.read_csv(p)  # experiments that were not repeated with these settings, if the photos are the same
+        if all(photos.get(v) == set(g) for v, g in older.groupby("visit").name):
+            rows = pd.concat([rows, older[~older.experiment.isin(rows.experiment)]], ignore_index=True)
+    names = sorted(rows.experiment.unique(), key=number, reverse=True)  # the newest first: it has to be seen without scrolling
     n = rows.groupby("visit").name.nunique()
     means = rows.pivot_table(index="visit", columns="experiment", values="err")[names]
-    body = [[f'<span dir="ltr">{esc(v)}</span>', n[v], *(f"{x:.1f}" for x in r)] for v, r in means.iterrows()]
-    body.append(["כל התמונות", n.sum(), *(f"{rows[rows.experiment == e].err.mean():.1f}" for e in names)])
-    head = ["הסיבוב שהוצא", "תמונות", *(f'<span dir="ltr">{esc(e)}</span> (מ׳)' for e in names)]
-    return ("<h2>סיבוב צילום שהמודל לא ראה</h2><p>בכל פעם סיבוב שלם (תאריך, יום או לילה) יוצא מהאימון, והשגיאה נמדדת על התמונות שלו. "
+    body = [[f'<span dir="ltr">{esc(v)}</span>', n[v], *("–" if np.isnan(x) else f"{x:.1f}" for x in r)] for v, r in means.iterrows()]
+    same = rows[rows.visit.isin(means.index[means.notna().all(axis=1)])]  # visits that every experiment has measured
+    body.append(["כל התמונות" if len(same) == len(rows) else "הסיבובים שנמדדו בכל הניסויים", same.name.nunique(),
+                 *(f"{same[same.experiment == e].err.mean():.1f}" for e in names)])
+    head = ["הסיבוב שהוצא", "תמונות", *(f'<span dir="ltr" style="white-space:normal">{esc(e).replace("_", "_<wbr>")}</span>' for e in names)]
+    return ("<h2>סיבוב צילום שהמודל לא ראה</h2><p>בכל פעם סיבוב שלם (תאריך, יום או לילה) יוצא מהאימון, והשגיאה הממוצעת (במטרים) נמדדת על התמונות שלו. "
             "זה מבחן קשה יותר מה-validation הרגיל, וקרוב יותר לתמונה מיום חדש. תמונות ה-test לא נמדדות.</p>"
             f'<div class="card">{table(head, body, len(body) - 1)}</div>')
 
@@ -257,7 +308,9 @@ def saved_model(runs: Path, settings: str) -> str:
 
 def build(runs: Path) -> str:
     meta = load_photos(runs)
-    rows, settings = load_results(runs, meta)
+    rows, settings = load_results(runs)
+    older = sorted(rows[rows.run != settings].experiment.unique(), key=number)
+    note = f'<p>הניסויים האלה לא אומנו שוב בהרצה האחרונה, והמספרים שלהם הם מהרצה קודמת, על אותן תמונות validation: <span dir="ltr">{esc(", ".join(older))}</span>.</p>' if older else ""
     t = summary(rows)
     old = [e for e in t.index if number(e) < FIRST_NEW]
     new = [e for e in t.index if number(e) >= FIRST_NEW]
@@ -307,7 +360,7 @@ def build(runs: Path) -> str:
     first = rows[(rows.experiment == final) & (rows.seed == rows[rows.experiment == final].seed.min())].set_index("name")
     worst, good = first.sort_values("err").iloc[::-1][:8], first.sort_values("err")[:4]
     colors = {"קודם": "--c1", "חדש": "--c2"}
-    series = [(colors[k], f"{k}: \u2066{best[k]}\u2069", e.to_numpy()) for k, e in per_photo.items()]
+    series = [(colors[k], f"{k}: \u2066{e}\u2069", rows.err[rows.experiment == e].to_numpy()) for k, e in best.items()]
     legend = key([(c, n) for c, n, _ in series])
     kinds = key([("--c1", "קוד קודם (ניסויים 1–7)")] + ([("--c2", f"קוד חדש (ניסוי {FIRST_NEW} ומעלה)")] if new else []))
     test_note = ""
@@ -321,7 +374,7 @@ def build(runs: Path) -> str:
 <p>{time.strftime("%d.%m.%Y %H:%M")} · {len(meta):,} תמונות · נמדד על {len(val)} תמונות validation · השיטה הטובה ביותר: <span dir="ltr">{esc(final)}</span></p>
 <div class="tiles">{tiles}</div>
 <p style="margin-top:10px">השגיאה היא המרחק במטרים בין המיקום שהמודל חזה למיקום שרשום בתמונה. נמוך יותר = טוב יותר. ה-test נעול ולא נמדד כאן.</p>{test_note}{saved_model(runs, settings)}
-<h2>כל השיטות</h2><div class="card">{kinds}{bars(t)}</div><div class="card">{table(head, body, 0)}</div>
+<h2>כל השיטות</h2>{note}<div class="card">{kinds}{bars(t)}</div><div class="card">{table(head, body, 0)}</div>
 <h2>כמה תמונות מאותרות בתוך כל מרחק</h2><p>ככל שהקו עולה מהר יותר, המודל מדויק יותר.</p><div class="card">{legend}{curve(series)}</div>
 <h2>איפה המודל חזק וחלש</h2><p>שגיאה ממוצעת של השיטה הטובה ביותר. בקבוצות עם מעט תמונות המספר פחות אמין.</p><div class="card">{table(group_head, groups)}</div>
 {unseen_visits(runs, settings)}
@@ -329,13 +382,13 @@ def build(runs: Path) -> str:
 <h2>איך הנתונים חולקו</h2>
 <p>{'שני הקודים משתמשים בדיוק באותה חלוקה, ולכן ההשוואה ביניהם הוגנת. ' if new else ''}תמונות מאותו סיבוב (תאריך + יום/לילה) באותו ריבוע של 15 מטר תמיד נשארות יחד. ארבעת חלקי ה-validation מתחלפים: בכל פעם אחד נמדד, והאחרים מצטרפים ל-train.
 תמונות מאותו סיבוב במרחק של פחות מ-5 מטר מהתמונות הנמדדות יוצאות מה-train.
-מניסוי 9 והלאה יוצאות מה-train גם תמונות שהטלפון רשם בהן מיקום ישן (יותר מ-5 שניות). ב-validation וב-test הן נשארות.</p>
+מניסוי 9 והלאה יוצאות מה-train גם תמונות שהטלפון רשם בהן מיקום ישן (יותר מ-5 שניות). בניסוי 15 חלק מהן חוזרות עם מיקום מתוקן, ותמונות שה-GPS שלהן קפץ יוצאות. ב-validation וב-test כולן נשארות, עם המיקום הרשום. במפה, עיגול ריק = ידוע שהמיקום הרשום בתמונה שגוי.</p>
 <div class="card">{table(["קבוצה", "תמונות", "אחוז", "יום", "לילה", *map(esc, phones)], split)}</div>
 <div class="card">{key([("--c1", f"Train ({n_part.get('Train', 0)})"), ("--c2", f"Validation ({n_part.get('Validation', 0)})"), ("--c3", f"Test ({n_part.get('Test', 0)})")])}{split_map(meta)}</div>
 <p>תמונות לפי סיבוב צילום וטלפון:</p>
 <div class="card">{table(["סיבוב", *map(esc, phones)], [[f'<span dir="ltr">{esc(v)}</span>', *r] for v, r in zip(visits.index, visits.values.tolist())])}</div>
-<h2>מיקום אמיתי מול מיקום חזוי</h2><p>כל קו מחבר תמונת validation אחת למקום שהמודל חזה. קו ארוך = טעות גדולה.</p>
-<div class="card">{key([("--c1", "מיקום אמיתי"), ("--c2", "מיקום חזוי")])}{error_map(meta, first)}</div>
+<h2>מיקום רשום מול מיקום חזוי</h2><p>כל קו מחבר תמונת validation אחת למקום שהמודל חזה. קו ארוך = טעות גדולה. קו מקווקו ועיגול ריק = ידוע שהמיקום הרשום בתמונה שגוי.</p>
+<div class="card">{key([("--c1", "מיקום רשום"), ("--c2", "מיקום חזוי")])}{error_map(meta, first)}</div>
 <h2>הטעויות הגדולות ביותר</h2><div class="card">{gallery(runs, meta, worst)}</div>
 <h2>התחזיות המדויקות ביותר</h2><div class="card">{gallery(runs, meta, good)}</div>
 <p>הגדרות ההרצה: <span dir="ltr">{esc(settings)}</span>. הדוח כולל תמונות ומיקומים של הצוות, ולכן אין לפרסם אותו.</p>

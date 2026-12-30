@@ -1,7 +1,7 @@
-"""The trained model behind predict_gps: DINOv3 features, then small heat-map networks (experiments 11 to 14).
+"""The trained model behind predict_gps: DINOv3 features, then small heat-map networks (experiments 11 to 15).
 
 Preparing a photo and reading the heat map must stay exactly as in the training notebooks.
-tests/test_model.py compares the two. What only experiment 14 needs is written once, here, and the notebooks import it.
+tests/test_model.py compares the two. What only experiments 14 and 15 need is written once, here, and the notebooks import it.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ SIZE = (384, 512)  # (width, height) of an upright photo inside the network, mul
 MEAN = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
 STD = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
 
-# Experiment 14 also trains the last blocks of DINOv3, and multiplies the heat map by a second one, made from similar photos.
+# Experiments 14 and 15 also train the last blocks of DINOv3, and multiply the heat map by a second one, made from similar photos.
 TUNED_BLOCKS = 4  # out of 24
 TUNED_SIZE = (288, 384)  # smaller than SIZE, so that training fits on a GPU with 8 GB
 N_SIMILAR = 20  # how many of the most similar training photos are used
@@ -62,7 +62,7 @@ def remove_light(x: torch.Tensor, light: torch.Tensor) -> torch.Tensor:
     return x - (x @ light)[..., None] * light
 
 
-# --- Experiment 14 only ---
+# --- Experiments 14 and 15 only ---
 
 
 def half_precision(device: str) -> torch.autocast:
@@ -127,7 +127,7 @@ class GpsModel:
         self.light = saved.get("light", torch.zeros(len(saved["mean"]))).to(self.device)  # experiment 11 has none
         self.backbone = timm.create_model(saved["backbone"], pretrained=True, num_classes=0, dynamic_img_size=True)
         self.backbone = self.backbone.to(self.device).eval()
-        self.tuned = "positions" in saved  # experiment 14
+        self.tuned = "positions" in saved  # experiments 14 and 15
         self.networks = []  # one per random seed
         if self.tuned:
             self.positions = saved["positions"].to(self.device)

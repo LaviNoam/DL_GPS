@@ -16,7 +16,7 @@ Final project for *Introduction to Deep Learning* (BGU).
 | Heat-map model (used by `predict_gps`) | Scores every 6 m cell of campus from DINOv3 features. The last blocks of DINOv3 are trained on our photos, and the most similar training photos have a say | ✅ experiment 14, 16.9 m |
 | Geometric re-ranking | Re-ranks the retrieved images by keypoint matches that agree geometrically (SuperPoint + LightGlue) | 🚧 no clear gain with SIFT or DINOv3 matches; SuperPoint + LightGlue not tried yet |
 | Attention pooling | Learned attention over patch tokens, so the model weights buildings over people and cars | ❌ tested: no gain |
-| Night robustness | Real night photos plus synthetic low-light augmentation | ✅ experiments 8 to 14 |
+| Night robustness | Real night photos plus synthetic low-light augmentation | ✅ experiments 8 to 15 |
 | Multi-crop voting | Predicts from overlapping crops and combines them with a robust median, for robustness to occlusion | ❌ not used: we don't crop or zoom |
 | Active data collection | Uses the model's uncertainty map to decide where to photograph next | 🚧 |
 | Navigation demo | Shows the predicted spot, an uncertainty ellipse and a walking route to a chosen building | 🚧 |
@@ -32,6 +32,7 @@ geoloc/
   quality.py        sharpness (blur) and brightness measures
   drive.py          find the shared GPS_Project folder on a mounted Drive
   model.py          the trained model behind predict_gps
+  gps_fix.py        corrected GPS positions of training photos (experiment 15)
 scripts/
   quality_check.py  screen raw photos: missing GPS, blur, aspect, zoom
   build_dataset.py  raw photos -> dataset_root/{images, gt.csv, meta.csv}
@@ -200,7 +201,7 @@ If you change the training code in one, change it in the other too. Small differ
 ### On Google Colab
 Open [`notebooks/train_gps_colab.ipynb`](https://colab.research.google.com/github/RennenGal/DL_GPS/blob/main/notebooks/train_gps_colab.ipynb) in Colab, choose a T4 GPU, then Runtime → Run all. It reads the original photos from `GPS_DATA/` directly, never changes them, and saves everything to `GPS_Project/GPS_runs/`. Only one person should run it at a time.
 
-Experiment 14 is the slow part: 18 training runs, each about 90 seconds on an RTX 4070 Laptop. Expect several times that on a T4 (not measured). Every finished run is saved.
+Experiments 14 and 15 are the slow part: 18 training runs each, at about 90 seconds per run on an RTX 4070 Laptop. Expect several times that on a T4 (not measured). Every finished run is saved.
 
 ### On your own computer
 1. Install PyTorch with CUDA from [pytorch.org](https://pytorch.org/get-started/locally/), then `pip install -r requirements.txt jupyterlab ipywidgets`.
@@ -218,9 +219,11 @@ It starts the notebook again after a crash (up to 3 attempts) and writes `GPS_ru
 ### How it works
 **Split.** Campus is divided into 15 × 15 m squares. All photos of a square from one visit (one date, day or night) stay on the same side, whichever phone took them, because the team often photographed the same spot together. Same-visit photos within 5 m of a held-out photo are dropped from training. The split is balanced by area, day/night and phone: about 15% of the photos are a locked test set, and four folds take turns as validation data.
 
-**Experiments.** Average position, ResNet-50 + MLP, DINOv2 retrieval, DINOv2 + MLP, retrieval + learned residual, anchor regression, anchor regression + distance loss, DINOv3 + MLP trained with recoloured copies of the photos (colour, light, imitated night; never cropped or zoomed), the same without wrong GPS labels, its average with a heat-map model, a heat-map model alone with a wider target, the same without the day-night direction in the features, the same trained on the blurry photos too, and a version that also trains the last blocks of DINOv3 and uses the most similar training photos. In all the others the backbones are frozen, and features are computed once.
+**Experiments.** Average position, ResNet-50 + MLP, DINOv2 retrieval, DINOv2 + MLP, retrieval + learned residual, anchor regression, anchor regression + distance loss, DINOv3 + MLP trained with recoloured copies of the photos (colour, light, imitated night; never cropped or zoomed), the same without wrong GPS labels, its average with a heat-map model, a heat-map model alone with a wider target, the same without the day-night direction in the features, the same trained on the blurry photos too, a version that also trains the last blocks of DINOv3 and uses the most similar training photos, and that version with corrected Samsung positions. In all but the last two the backbones are frozen, and features are computed once.
 
 **Old GPS positions.** While walking, a phone sometimes keeps writing its previous position into new photos. Experiments 9 to 14 leave a photo out of training when its phone had repeated the same position for more than 5 seconds. The photos are not deleted, and validation and test keep all of theirs, so the experiments stay comparable.
+
+**Corrected GPS positions.** Experiment 15 brings many of those photos back. It moves Samsung photos with an old position to the straight line between the phone's own positions before and after them, and leaves out photos whose position jumped (`geoloc/gps_fix.py`). A corrected position can still be some metres wrong, so a corrected photo is not used if it could give away a held-out photo of the same visit: in the same square, within 5 m, with the same view, or corrected with the position of that photo. Errors are always measured at the recorded positions. Under a roof every phone can be tens of metres off. Photos whose building signs show the place can be placed by hand in `positions_by_hand.csv` (name, lat, lon), next to the photos in `GPS_DATA/`. That file is private, like the photos, and the training works without it.
 
 **Blurry photos.** Photos set aside as blurry are never used for validation or test. Experiment 13 checked whether they help in training. They didn't, so the model used by `predict_gps` never saw them. The `aside` column of `split.csv` marks them.
 
@@ -239,6 +242,7 @@ It starts the notebook again after a crash (up to 3 attempts) and writes `GPS_ru
 | `results/*.json` | one file per run (experiment, fold, seed) with every photo's prediction | no |
 | `gps_model.pt` | the model for `predict_gps`, without photos or photo names. Since experiment 14 it holds the positions of the training photos | no: model weights stay out of git |
 | `unseen_visit_<id>.csv` | the errors on visits left out of training | no |
+| `same_view_<id>.csv` | which corrected photos show the same view as a validation or test photo | no |
 | `split.csv` | each photo's role: test, fold 1–4 or train | yes, as `results/split.csv` |
 | `summary_<id>.csv` | the validation results table | yes, as `results/validation_summary.csv` |
 | `FINAL_TEST.json` | the one-time final test score | yes (summary only), as `results/final_test.json` |

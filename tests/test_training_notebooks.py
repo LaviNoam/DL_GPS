@@ -1,11 +1,14 @@
-"""Checks on the two training notebooks: the old-GPS rule works, and Colab and local train the same way."""
+"""Checks on the two training notebooks: the wrong-GPS rules work, and Colab and local train the same way."""
 import ast
+import builtins
 import json
+import re
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
+import torch
 
 NOTEBOOKS = Path(__file__).resolve().parents[1] / "notebooks"
 NAMES = ["train_gps_colab.ipynb", "train_gps_local.ipynb"]
@@ -67,6 +70,70 @@ def test_which_photos_may_train(name):
     assert 5 not in space["train_indices"]("TEST", aside=True)
 
 
+@pytest.mark.parametrize("name", NAMES)
+def test_corrected_photos_never_give_away_a_held_out_photo(name):
+    """Photo 0 is held out and photo 1 is in the test set. Every other photo has a corrected position."""
+    unknown = (np.nan, np.nan)
+    rows = [  # recorded position, probable position, visit, the photos this position comes from
+        ((50, 50), unknown, "day 1", (-1, -1)),      # 0 held out
+        ((200, 50), (215, 50), "day 1", (-1, -1)),   # 1 test
+        ((90, 90), (70, 90), "day 1", (8, 9)),       # 2 fine
+        ((90, 90), (57, 57), "day 1", (8, 9)),       # 3 moved into the square of photo 0 (45 to 60 m)
+        ((90, 90), (44, 51), "day 1", (8, 9)),       # 4 moved to the next square, but only 6 m from photo 0: fine
+        ((90, 90), (50, 44.9), "day 1", (8, 9)),     # 5 also in the next square, 5.1 m away: fine
+        ((90, 90), (50, 61), "day 1", (0, 9)),       # 6 corrected with the position of photo 0
+        ((90, 90), (218, 53), "day 1", (8, 9)),      # 7 within 5 m of where photo 1 probably was
+        ((90, 90), (100, 20), "day 1", (8, 9)),      # 8 shows the same view as photo 1
+        ((90, 90), (52, 52), "day 2", (8, 9)),       # 9 the same place on another visit: fine
+        ((90, 90), (44.5, 50), "day 1", (8, 9)),     # 10 fine, unless photos closer than 6 m are left out
+        ((90, 90), (120, 20), "day 1", (-1, -1)),    # 11 placed by hand, taken 40 s after photo 0
+        ((90, 90), (120, 20), "day 1", (-1, -1)),    # 12 placed by hand, taken 90 s after photo 0: fine
+        ((90, 90), (120, 20), "day 2", (-1, -1)),    # 13 placed by hand, on another visit: fine
+    ]
+    recorded, probable, visit, source = zip(*rows)
+    seconds = [0, 5000] + [20] * 9 + [40, 90, 0]
+    space = {
+        "np": np, "BUFFER_M": 5, "SQUARE_M": 15, "RETAKE_S": 60, "meta": range(len(rows)), "visit": np.array(visit, dtype=object),
+        "fold": np.array(["fold1", "TEST"] + ["TRAIN"] * 12, dtype=object), "CORRECTED": np.arange(len(rows)) > 1,
+        "when": pd.Series(pd.Timestamp("2026-12-15 10:00") + pd.to_timedelta(seconds, unit="s")), "BY_HAND": np.arange(len(rows)) > 10,
+        "EN": np.array(recorded, dtype=float), "WALK_EN": np.array(probable, dtype=float),
+        "WALK": pd.DataFrame(source, columns=["before", "after"]), "LOOK_ALIKES": np.array([[8, 1]]),
+    }
+    exec(functions(name)["safe_corrections"], space)
+    safe = lambda held: np.where(space["safe_corrections"](np.array(held, dtype=int)))[0].tolist()
+    assert safe([0]) == [2, 4, 5, 9, 10, 12, 13]
+    assert safe([]) == [2, 3, 4, 5, 6, 9, 10, 11, 12, 13]  # the test photo counts as held out in every run
+    space["BUFFER_M"] = 6
+    assert safe([0]) == [2, 4, 9, 12, 13]
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_which_positions_an_experiment_trains_on(name):
+    """Photos 0 to 6: good, old, old and corrected, jumped, corrected but too close to the held-out photo, held out,
+    and placed by hand but too close to the held-out photo."""
+    used = {}
+    space = {
+        "np": np, "torch": torch, "DEVICE": "cpu", "EPOCHS": 1, "TRAINED": {}, "MODELS": {"dinov2": ""}, "BACKBONE": {},
+        "FEATURES": {"dinov2": torch.rand(7, 4)}, "NIGHT": np.zeros(7, dtype=bool), "LIGHT_REMOVED": set(),
+        "FRESH_ONLY": {"14"}, "CORRECTED_GPS": {"15"}, "meta": pd.DataFrame({"name": list("abcdefg")}),
+        "EN": np.arange(14.0).reshape(7, 2), "WALK_EN": np.arange(14.0).reshape(7, 2) + 100, "BY_HAND": np.arange(7) == 6,
+        "STALE": np.array([0, 1, 1, 0, 1, 0, 0], dtype=bool), "JUMPED": np.array([0, 0, 0, 1, 0, 0, 0], dtype=bool),
+        "safe_corrections": lambda held: np.isin(np.arange(7), [2] if len(held) else [2, 4, 6]),
+        "METHODS": dict.fromkeys(["8", "14", "15"], lambda d: used.update(tr=d["tr"].tolist(), P=d["P"].tolist()) or d["Zv"]),
+    }
+    exec(functions(name)["train_predict"], space)
+
+    def train(exp, held_out):
+        space["train_predict"](exp, np.array([0, 1, 2, 3, 4, 6]), np.array(held_out), 0)
+        assert space["TRAINED"]["train_names"] == [space["meta"].name[i] for i in used["tr"]]
+        return dict(zip(used["tr"], used["P"]))
+
+    assert train("8", [5]) == {i: [2 * i, 2 * i + 1] for i in [0, 1, 2, 3, 4, 6]}
+    assert train("14", [5]) == {0: [0, 1], 3: [6, 7], 6: [12, 13]}
+    assert train("15", [5]) == {0: [0, 1], 2: [104, 105]}
+    assert train("15", [0]) == {0: [0, 1], 2: [104, 105], 4: [108, 109], 6: [112, 113]}  # step 8 predicts a training photo: nothing is held out
+
+
 def constants(name: str) -> dict[str, str]:
     """Every top-level setting written in capitals, such as CELL_M, with its value as source text."""
     found = {}
@@ -83,6 +150,7 @@ def constants(name: str) -> dict[str, str]:
 def test_both_notebooks_use_the_same_settings():
     colab, local = (constants(n) for n in NAMES)
     for k in ["BUFFER_M", "SEEDS", "EPOCHS", "N_COPIES", "COPY_SHARE", "INPUT_DROPOUT", "MAX_GPS_AGE_S", "CELL_M", "HEAT_M",
+              "SQUARE_M", "CORRECTED", "CORRECTED_GPS", "HAND_FILE",
               "WIDE_CELL_M", "WIDE_HEAT_M", "RETAKE_S", "METHODS", "FRESH_ONLY", "LIGHT_REMOVED", "WITH_ASIDE", "UNSEEN",
               "FINAL_EXPERIMENT", "TUNED_EPOCHS", "TUNED_LR", "TUNED_COPIES", "TUNED_SEEDS", "TUNED", "BACKBONE", "TOKEN_SCALE"]:
         assert colab[k] == local[k], f"{k} differs between the notebooks"
@@ -93,7 +161,7 @@ def test_both_notebooks_train_the_same_way():
     same = ["assign_split", "train_indices", "seconds_since_gps_update", "load_view", "train_predict", "pick_copies",
             "dinov3_direct", "dinov3_heatmap", "dinov3_wide_map", "dinov3_combined", "direct_regression",
             "anchor_regression", "light_direction", "remove_light", "random_copies", "map_cells", "map_target", "map_loss",
-            "is_sideways", "get_tokens", "tuned_features", "seeds"]
+            "is_sideways", "get_tokens", "tuned_features", "seeds", "get_look_alikes", "safe_corrections"]
     for f in same:
         assert colab[f] == local[f], f"{f} differs between the notebooks"
     progress = "        if ON_EPOCH:\n            ON_EPOCH(epoch + 1, TUNED_EPOCHS, history[-1])\n"  # only on your own computer
@@ -103,3 +171,25 @@ def test_both_notebooks_train_the_same_way():
 @pytest.mark.parametrize("name", NAMES)
 def test_photos_are_never_cropped(name):
     assert ".crop(" not in functions(name)["load_view"]
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_every_name_is_defined(name):
+    """A name that is used but never defined would stop a long training run half-way."""
+    used, defined = set(), set(dir(builtins)) | {"display", "get_ipython"}
+    for cell in json.loads((NOTEBOOKS / name).read_text(encoding="utf-8"))["cells"]:
+        if cell["cell_type"] != "code":
+            continue
+        source = re.sub(r"(?m)^(\s*)[!%].*", r"\1pass", "".join(cell["source"]))  # shell and magic commands
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Name):
+                (used if isinstance(node.ctx, ast.Load) else defined).add(node.id)
+            elif isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+                defined.add(node.name)
+            elif isinstance(node, ast.arg):
+                defined.add(node.arg)
+            elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                defined.update((a.asname or a.name).split(".")[0] for a in node.names)
+            elif isinstance(node, ast.ExceptHandler) and node.name:
+                defined.add(node.name)
+    assert sorted(used - defined) == []

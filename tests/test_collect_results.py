@@ -57,6 +57,16 @@ def test_collect_copies_files_and_fills_readme(tmp_path):
     assert readme.read_text(encoding="utf-8").count(START) == 1 and readme.read_text(encoding="utf-8").count("**Final test**") == 1
 
 
+def test_experiments_from_two_runs(tmp_path):
+    runs, readme = fake_runs(tmp_path, final=False)
+    (runs / "summary_new22222.csv").write_text(
+        "experiment,settings,mean\n1_mean,old11111,40.2\n10_dinov3_combined,new22222,12.3\n")
+    collect(runs, "new22222", results=tmp_path / "results", readme=readme)
+    text = readme.read_text(encoding="utf-8")
+    assert "settings `old11111` and `new22222`" in text
+    assert "| `1_mean` | `old11111` | 40.2 |" in text and "| `10_dinov3_combined` | `new22222` | 12.3 |" in text
+
+
 def test_choose_summary_and_no_final_yet(tmp_path):
     runs, readme = fake_runs(tmp_path, final=False)
     out = collect(runs, "old11111", results=tmp_path / "results", readme=readme)

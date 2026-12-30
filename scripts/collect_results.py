@@ -62,15 +62,18 @@ def results_markdown(summary_rows: list[dict], settings_id: str, split_counts: d
     n_val = sum(v for k, v in split_counts.items() if k.startswith("fold"))
     over = f"the {n_val} validation photos" if n_val else "the validation photos"
     best = min(summary_rows, key=lambda r: float(r["mean"]))
-    lines = [f"Validation results, settings `{settings_id}`, collected {date.today():%Y-%m-%d}. "
+    # a "settings" column in the summary: some experiments come from an earlier run (they were not repeated with new photos)
+    ids = sorted({r.get("settings") or settings_id for r in summary_rows}, key=lambda s: (s == settings_id, s))
+    columns = ([("settings", "Settings")] if len(ids) > 1 else []) + COLUMNS
+    lines = [f"Validation results, settings {' and '.join(f'`{s}`' for s in ids)}, collected {date.today():%Y-%m-%d}. "
              f"Errors are averaged over {over} of all folds and every seed.",
              "",
              f"Lowest mean error: **`{best['experiment']}`**, {float(best['mean']):.1f} m.",
              "",
-             "| Experiment | " + " | ".join(h for _, h in COLUMNS) + " |",
-             "|---|" + "---:|" * len(COLUMNS)]
+             "| Experiment | " + " | ".join(h for _, h in columns) + " |",
+             "|---|" + "---:|" * len(columns)]
     for r in sorted(summary_rows, key=lambda r: int(r["experiment"].split("_")[0])):
-        cells = [_fmt(r.get(c), c.endswith("%")) for c, _ in COLUMNS]
+        cells = [f"`{r.get(c) or settings_id}`" if c == "settings" else _fmt(r.get(c), c.endswith("%")) for c, _ in columns]
         lines.append(f"| `{r['experiment']}` | " + " | ".join(cells) + " |")
     if split_counts:
         lines += ["", "Split: " + ", ".join(f"{k} {v}" for k, v in sorted(split_counts.items()))

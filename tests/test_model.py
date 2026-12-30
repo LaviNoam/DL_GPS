@@ -125,7 +125,7 @@ def test_model_file_with_a_light_direction(model_file, monkeypatch):
         assert np.allclose(gps.GpsModel(model_file).predict_en(image), CELLS[cell], atol=0.01)
 
 
-# --- Experiment 14: the last blocks of DINOv3 are trained too ---
+# --- Experiments 14 and 15: the last blocks of DINOv3 are trained too ---
 
 
 def small_dinov3():
@@ -154,8 +154,9 @@ def test_similar_photos_pull_the_map_to_where_they_were_taken():
     assert gps.combine_maps(torch.tensor([[0.98, 0.01, 0.01]]), flat).argmax() == 0  # and the other way round
 
 
+@pytest.mark.parametrize("exp", ["14_dinov3_tuned", "15_dinov3_corrected_gps"])
 @pytest.mark.parametrize("name", NAMES)
-def test_experiment_14_gives_the_same_position_in_predict_gps(name, tmp_path, monkeypatch):
+def test_a_trained_model_gives_the_same_position_in_predict_gps(name, exp, tmp_path, monkeypatch):
     """Train it briefly on made-up photos with the notebook's code, save it with step 8, and load it in GpsModel."""
     rng, train, new = np.random.RandomState(0), np.arange(10), np.arange(10, 14)
     (tmp_path / "images").mkdir()
@@ -167,23 +168,25 @@ def test_experiment_14_gives_the_same_position_in_predict_gps(name, tmp_path, mo
     space = {"torch": torch, "nn": torch.nn, "F": torch.nn.functional, "np": np, "pd": pd, "io": io, "os": os, "json": json,
              "copy": copy, "hashlib": hashlib, "Image": Image, "ImageEnhance": ImageEnhance, "DEVICE": "cpu",
              "ThreadPoolExecutor": ThreadPoolExecutor, "tqdm": lambda x, **k: x, "write_status": print, "ON_EPOCH": None,
-             "LOCAL": tmp_path, "OUT": tmp_path, "FINGERPRINT": "test", "TRAINED": {}, "UNSEEN": ["14_dinov3_tuned"],
-             "FINAL_EXPERIMENT": "14_dinov3_tuned", "MEAN": gps.MEAN, "STD": gps.STD,
+             "LOCAL": tmp_path, "OUT": tmp_path, "FINGERPRINT": "test", "TRAINED": {}, "UNSEEN": [exp],
+             "FINAL_EXPERIMENT": exp, "MEAN": gps.MEAN, "STD": gps.STD,
              "meta": pd.DataFrame({"name": [f"p{i}" for i in range(14)], "aside": False}),
-             "EN": rng.uniform(0, 100, (14, 2)), "NIGHT": np.arange(14) % 3 == 0, "STALE": np.zeros(14, dtype=bool)}
+             "EN": rng.uniform(0, 100, (14, 2)), "NIGHT": np.arange(14) % 3 == 0, "STALE": np.arange(14) == 9}
+    space |= {"WALK_EN": space["EN"] + 20, "JUMPED": np.zeros(14, dtype=bool), "BY_HAND": np.zeros(14, dtype=bool), "safe_corrections": lambda held: np.arange(14) == 9}
+    space |= {"CORRECTED_GPS": {exp} - {"14_dinov3_tuned"}, "FRESH_ONLY": {exp} & {"14_dinov3_tuned"}}
     for k in ("N_SIMILAR", "SIMILAR_M", "SIMILAR_TEMPERATURE", "SIMILAR_WEIGHT", "TUNED_BLOCKS", "TUNED_SIZE", "LastBlocks",
               "centre_of_map", "combine_maps", "comparable", "half_precision", "patch_positions", "similar_map"):
         space[k] = getattr(gps, k)
     for k in ("COPY_SHARE", "INPUT_DROPOUT", "WIDE_CELL_M", "WIDE_HEAT_M", "TUNED_LR", "TUNED_COPIES", "TOKEN_SCALE", "EPOCHS"):
         space[k] = float(constants(name)[k]) if "." in constants(name)[k] or "e" in constants(name)[k] else int(constants(name)[k])
     space |= {"TUNED_EPOCHS": 2, "TUNED_SEEDS": 1, "SEEDS": [0], "NO_SEED": set(), "WITH_ASIDE": set()}
-    space |= {k: {"14_dinov3_tuned"} for k in ("TUNED", "FRESH_ONLY", "LIGHT_REMOVED")}
-    space |= {"BACKBONE": {"14_dinov3_tuned": "dinov3_small"}, "MODELS": {"dinov3_small": "small"}}
+    space |= {k: {exp} for k in ("TUNED", "LIGHT_REMOVED")}
+    space |= {"BACKBONE": {exp: "dinov3_small"}, "MODELS": {"dinov3_small": "small"}}
     for f in ("short_hash", "save_atomic", "load_view", "is_sideways", "get_tokens", "mlp", "random_copies", "pick_copies",
               "map_cells", "map_target", "map_loss", "light_direction", "remove_light", "tuned_features", "dinov3_tuned",
               "seeds", "train_predict"):
         exec(functions(name)[f], space)
-    space["METHODS"] = {"14_dinov3_tuned": space["dinov3_tuned"]}
+    space["METHODS"] = {exp: space["dinov3_tuned"]}
 
     # The notebook's preparation, training and step 8. The only change: it also predicts photos 10 to 13.
     monkeypatch.setattr(timm, "create_model", lambda *a, **k: small_dinov3())
@@ -200,4 +203,8 @@ def test_experiment_14_gives_the_same_position_in_predict_gps(name, tmp_path, mo
     model = gps.GpsModel(tmp_path / "gps_model.pt")
     assert np.allclose([model.predict_en(photos[i]) for i in new], predicted[0], atol=0.2)
     saved = torch.load(tmp_path / "gps_model.pt", weights_only=True)
-    assert "p0" not in str(saved.keys()) and saved["photos"] == len(train)
+    where = space["EN"][train]
+    where[9] += 20  # photo 9 has an old position: experiment 14 leaves it out, experiment 15 corrects it
+    where = where[:9] if exp == "14_dinov3_tuned" else where
+    assert "p0" not in str(saved.keys()) and saved["photos"] == len(where)
+    assert np.allclose(saved["positions"], where, atol=1e-3)

@@ -10,6 +10,7 @@ torch>=2.2
 torchvision>=0.17
 timm>=1.0.20           # DINOv2 / DINOv3 / ViT backbones
 scikit-learn>=1.4      # K-means anchors in the training notebooks
+opencv-python-headless>=4.5  # finds photos of the same view, for experiment 15
 
 # Evaluation and visualisation
 matplotlib>=3.8
