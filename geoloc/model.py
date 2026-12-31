@@ -15,6 +15,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from PIL import Image
+from torch.utils.checkpoint import checkpoint
 
 LONG_SIDE, JPEG_QUALITY = 640, 92  # how the notebooks store their small copies of the photos
 SIZE = (384, 512)  # (width, height) of an upright photo inside the network, multiples of 16
@@ -22,14 +23,15 @@ MEAN = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
 STD = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
 
 # Experiments 14 and 15 also train the last blocks of DINOv3, and multiply the heat map by a second one, made from similar photos.
-TUNED_BLOCKS = 4  # out of 24
+TUNED_BLOCKS = {"14": 4, "15": 8}  # how many, out of 24
 TUNED_SIZE = (288, 384)  # smaller than SIZE, so that training fits on a GPU with 8 GB
 N_SIMILAR = 20  # how many of the most similar training photos are used
 # How they are used. temperature: lower = the most similar ones count much more than the others. metres: width of the spot around
 # each of them. weight: how much the second map counts, more in experiment 15, where learn_comparison finds better photos.
+# equal_say: see the function of that name.
 SIMILAR = {
     "14": {"temperature": 0.05, "metres": 25.0, "weight": 0.5},
-    "15": {"temperature": 0.025, "metres": 10.0, "weight": 0.75},
+    "15": {"temperature": 0.025, "metres": 10.0, "weight": 0.75, "equal_say": 0.5},
 }
 
 # Experiment 15 also learns from pairs of training photos of one place, taken on another visit or with another phone.
@@ -98,17 +100,22 @@ def left_minus_right(patches: torch.Tensor, columns: int) -> torch.Tensor:
 class LastBlocks(nn.Module):
     """The last blocks of DINOv3, taken off `backbone`. What remains of `backbone` is frozen and gives their input."""
 
-    def __init__(self, backbone: nn.Module):
+    def __init__(self, backbone: nn.Module, count: int = max(TUNED_BLOCKS.values())):
         super().__init__()
         self.n_prefix = backbone.num_prefix_tokens
-        self.blocks, self.norm = backbone.blocks[-TUNED_BLOCKS:], backbone.norm
-        backbone.blocks, backbone.norm = backbone.blocks[:-TUNED_BLOCKS], nn.Identity()
+        self.blocks, self.norm = backbone.blocks[-count:], backbone.norm
+        backbone.blocks, backbone.norm = backbone.blocks[:-count], nn.Identity()
 
     def forward(self, tokens: torch.Tensor, positions: torch.Tensor, columns: int) -> torch.Tensor:
         """Output of the frozen part, its patch_positions and the patches in a row -> features, left_minus_right last."""
+        # checkpoint: while learning, the numbers inside a block are not kept but calculated twice. Slower, but it fits in 8 GB.
+        learning = self.training and torch.is_grad_enabled()
         with half_precision(tokens.device.type):
             for block in self.blocks:
-                tokens = block(tokens, rope=positions)
+                if learning:
+                    tokens = checkpoint(block, tokens, rope=positions, use_reentrant=False)
+                else:
+                    tokens = block(tokens, rope=positions)
             tokens = self.norm(tokens)
         tokens = tokens.float()
         return torch.cat([join_tokens(tokens, self.n_prefix), left_minus_right(tokens[:, self.n_prefix :], columns)], 1)
@@ -165,6 +172,18 @@ def similar_map(photos: torch.Tensor, gallery: torch.Tensor, where: torch.Tensor
     return ((similarity / how["temperature"]).softmax(1)[..., None] * spots[i]).sum(1)
 
 
+def equal_say(heat: torch.Tensor, where: torch.Tensor, cells: torch.Tensor, how: dict) -> torch.Tensor:
+    """Experiment 15: give places with few training photos about the same say in the heat map as places with many.
+
+    The network has seen the crowded places more often, so it expects new photos there too. Every cell is divided by the share
+    of the training photos around it, to the power how["equal_say"]: 0 changes nothing, 1 takes the whole advantage away.
+    where = positions of the training photos.
+    """
+    spots = (-(torch.cdist(where, cells) ** 2) / (2 * how["metres"] ** 2)).softmax(1)
+    heat = heat / (spots.mean(0) + 1e-5) ** how.get("equal_say", 0)  # older files and experiment 14 do without it
+    return heat / heat.sum(1, keepdim=True)
+
+
 def combine_maps(heat: torch.Tensor, similar: torch.Tensor, how: dict) -> torch.Tensor:
     """Multiply the two heat maps. The small numbers keep a zero in one map from deciding alone."""
     return ((heat + 1e-9).log() + how["weight"] * (similar + 1e-4).log()).softmax(1)
@@ -188,7 +207,8 @@ class GpsModel:
         self.networks = []  # one per random seed
         if self.tuned:
             self.positions = saved["positions"].to(self.device)
-            last = LastBlocks(self.backbone)
+            blocks = {k.split(".")[1] for k in saved["networks"][0]["blocks"] if k.startswith("blocks.")}
+            last = LastBlocks(self.backbone, len(blocks))  # older files hold 4 blocks
             for n in saved["networks"]:
                 blocks = copy.deepcopy(last)
                 blocks.load_state_dict(n["blocks"])  # stored in half precision, used in full precision
@@ -234,7 +254,8 @@ class GpsModel:
                 photo = normalised(photo, net["gallery_mean"], net["gallery_matrix"])
             heat.append(self.scores(net["head"], f))
             similar.append(similar_map(photo, net["gallery"], self.positions, self.cells, self.how))
-        return combine_maps(torch.stack(heat).mean(0), torch.stack(similar).mean(0), self.how)
+        heat = equal_say(torch.stack(heat).mean(0), self.positions, self.cells, self.how)
+        return combine_maps(heat, torch.stack(similar).mean(0), self.how)
 
     def predict_en(self, image: np.ndarray) -> tuple[float, float]:
         """Position in metres east and north of geo.ORIGIN."""

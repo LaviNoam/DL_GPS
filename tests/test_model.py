@@ -26,6 +26,7 @@ from test_training_notebooks import NAMES, NOTEBOOKS, constants, functions  # no
 
 CELLS = torch.tensor([[-60.0, 10.0], [0.0, -20.0], [90.0, 5.0]])
 CREATE_MODEL = timm.create_model
+ALL_TUNED = max(gps.TUNED_BLOCKS.values())
 
 
 class TinyBackbone(torch.nn.Module):
@@ -132,19 +133,36 @@ def test_model_file_with_a_light_direction(model_file, monkeypatch):
 def small_dinov3():
     """The structure of DINOv3 with random weights, only much smaller. init_values=1: untrained blocks also change something."""
     torch.manual_seed(0)
-    size = dict(embed_dim=32, depth=gps.TUNED_BLOCKS + 1, num_heads=2, init_values=1.0)
+    size = dict(embed_dim=32, depth=ALL_TUNED + 1, num_heads=2, init_values=1.0)
     return CREATE_MODEL("vit_small_patch16_dinov3", pretrained=False, num_classes=0, dynamic_img_size=True, **size).eval()
 
 
+@pytest.mark.parametrize("count", gps.TUNED_BLOCKS.values())
 @torch.no_grad()
-def test_cutting_dinov3_in_two_changes_nothing():
+def test_cutting_dinov3_in_two_changes_nothing(count):
     whole, x = small_dinov3(), torch.rand(2, 3, 64, 48)
     frozen = copy.deepcopy(whole)
-    last = gps.LastBlocks(frozen)
-    assert len(frozen.blocks) == 1 and len(last.blocks) == gps.TUNED_BLOCKS
+    last = gps.LastBlocks(frozen, count)
+    assert len(frozen.blocks) == ALL_TUNED + 1 - count and len(last.blocks) == count
     tokens, n, columns = whole.forward_features(x), whole.num_prefix_tokens, x.shape[3] // 16
     expected = torch.cat([gps.join_tokens(tokens, n), gps.left_minus_right(tokens[:, n:], columns)], 1)
     assert torch.allclose(last(frozen.forward_features(x), gps.patch_positions(frozen, x), columns), expected, atol=1e-5)
+
+
+def test_using_less_memory_does_not_change_what_is_learned(monkeypatch):
+    """While learning, the blocks run through checkpoint. Features and gradients must be those of a plain run."""
+    frozen, x = small_dinov3(), torch.rand(2, 3, 64, 48)
+    last = gps.LastBlocks(frozen).train()
+    tokens, positions, found = frozen.forward_features(x).detach(), gps.patch_positions(frozen, x), []
+    calls = []
+    for run in (gps.checkpoint, lambda block, *a, use_reentrant, **k: calls.append(block) or block(*a, **k)):
+        monkeypatch.setattr(gps, "checkpoint", run)
+        last.zero_grad()
+        features = last(tokens, positions, 3)
+        (features * torch.arange(features.shape[1])).sum().backward()
+        found.append([features.detach(), *(p.grad.clone() for p in last.parameters() if p.grad is not None)])
+    assert len(calls) == ALL_TUNED and len(found[0]) == len(found[1]) > ALL_TUNED
+    assert all(torch.allclose(a, b, rtol=1e-4, atol=1e-5) for a, b in zip(*found))
 
 
 def test_mirror_images_differ_in_left_minus_right():
@@ -164,6 +182,18 @@ def test_similar_photos_pull_the_map_to_where_they_were_taken():
         assert similar.argmax() == 2 and similar.sum().item() == pytest.approx(1)
         assert gps.combine_maps(flat, similar, how).argmax() == 2  # the network has no opinion: similar photos decide
         assert gps.combine_maps(torch.tensor([[0.98, 0.01, 0.01]]), flat, how).argmax() == 0  # and the other way round
+
+
+def test_places_with_few_photos_get_a_say():
+    """30 training photos lie at cell 0, 3 at cell 1 and one at cell 2. The network prefers cell 0, because it has seen it more often."""
+    where = CELLS[[0] * 30 + [1] * 3 + [2]]
+    heat = torch.tensor([[0.6, 0.01, 0.39], [0.98, 0.01, 0.01]])
+    same = gps.equal_say(heat, where, CELLS, {"metres": 10.0})  # a file from before this step
+    assert torch.allclose(same, heat)
+    fair = gps.equal_say(heat, where, CELLS, gps.SIMILAR["15"])
+    assert torch.allclose(fair.sum(1), torch.ones(2)) and (fair[:, 2] > heat[:, 2]).all()
+    assert fair[0].argmax() == 2 and fair[1].argmax() == 0  # a clear answer stays what it was
+    assert torch.allclose(gps.equal_say(heat, CELLS, CELLS, gps.SIMILAR["15"]), heat, atol=1e-3)  # the same number everywhere
 
 
 def test_learned_comparison_finds_the_same_place_in_another_light():
@@ -216,7 +246,7 @@ def test_a_trained_model_gives_the_same_position_in_predict_gps(name, exp, tmp_p
     space |= {"WALK_EN": space["EN"] + 20, "JUMPED": np.zeros(14, dtype=bool), "BY_HAND": np.zeros(14, dtype=bool), "safe_corrections": lambda held: np.arange(14) == 9}
     space |= {"CORRECTED_GPS": {exp} - {"14_dinov3_tuned"}, "FRESH_ONLY": {exp} & {"14_dinov3_tuned"}}
     for k in ("N_SIMILAR", "SIMILAR", "TUNED_BLOCKS", "TUNED_SIZE", "LastBlocks", "centre_of_map", "combine_maps", "comparable",
-              "half_precision", "learn_comparison", "normalised", "patch_positions", "same_place_loss", "similar_map"):
+              "equal_say", "half_precision", "learn_comparison", "normalised", "patch_positions", "same_place_loss", "similar_map"):
         space[k] = getattr(gps, k)
     for k in ("COPY_SHARE", "INPUT_DROPOUT", "WIDE_CELL_M", "WIDE_HEAT_M", "TUNED_LR", "TUNED_COPIES", "TOKEN_SCALE", "EPOCHS",
               "PLACE_WEIGHT"):
@@ -254,6 +284,15 @@ def test_a_trained_model_gives_the_same_position_in_predict_gps(name, exp, tmp_p
     assert np.allclose(saved["positions"], where, atol=1e-3)
     assert len(saved["mean"]) == small_dinov3().num_features * (3 if exp[:2] == "15" else 2)  # only experiment 15 tells left from right
     assert saved["similar"] == gps.SIMILAR[exp[:2]] and ("gallery_matrix" in saved["networks"][0]) == (exp[:2] == "15")
-    if exp == "14_dinov3_tuned":  # a file from before the settings were saved gives the same answer
-        torch.save({k: v for k, v in saved.items() if k != "similar"}, tmp_path / "old.pt")
-        assert gps.GpsModel(tmp_path / "old.pt").predict_en(photos[10]) == model.predict_en(photos[10])
+    start, learned = gps.LastBlocks(small_dinov3()).state_dict(), saved["networks"][0]["blocks"]
+    changed = {int(k.split(".")[1]) for k, v in learned.items() if k.startswith("blocks.") and not torch.equal(v, start[k].to(v.dtype))}
+    assert changed == set(range(ALL_TUNED - gps.TUNED_BLOCKS[exp[:2]], ALL_TUNED))
+    if exp == "14_dinov3_tuned":  # a file from before the settings were saved, which holds only the 4 trained blocks, gives the same answer
+        old = {k: v for k, v in saved.items() if k != "similar"} | {"networks": [{**n, "blocks": {}} for n in saved["networks"]]}
+        for net, n in zip(old["networks"], saved["networks"]):
+            for k, v in n["blocks"].items():
+                part, number, *rest = k.split(".")
+                if part != "blocks" or int(number) in changed:
+                    net["blocks"][".".join([part, str(int(number) - min(changed)), *rest]) if part == "blocks" else k] = v
+        torch.save(old, tmp_path / "old.pt")
+        assert np.allclose(gps.GpsModel(tmp_path / "old.pt").predict_en(photos[10]), model.predict_en(photos[10]), atol=0.2)
