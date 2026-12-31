@@ -7,7 +7,7 @@ Every start creates its own folder, GPS_local/GPS_runs/reports/<date_time>/:
   report.json           state, times, attempts, errors and the results table (updated while running)
   executed.ipynb/.html  the notebook with all its output
   history.jsonl         every status message of this run, with GPU memory use
-  summary.csv, learning_curves.png, split.csv    copies of the final results
+  summary.csv, learning_curves.png, split.csv    copies of the final results (with ONLY_MODEL only split.csv)
 
 Usage:
     python scripts/run_training.py --data /path/to/GPS_local
@@ -119,12 +119,14 @@ def main(argv: list[str] | None = None) -> int:
 
     report["ended"], report["minutes"] = now(), round((time.time() - started) / 60, 1)
     if report["state"] == "finished":
-        summary = max(out.glob("summary_*.csv"), key=lambda p: p.stat().st_mtime)
-        settings = summary.stem.split("_")[-1]
-        report["settings"], report["results"] = settings, results_table(summary)
-        shutil.copy(summary, folder / "summary.csv")
-        shutil.copy(out / f"learning_curves_{settings}.png", folder / "learning_curves.png")
         shutil.copy(out / "split.csv", folder / "split.csv")
+        new = [p for p in out.glob("summary_*.csv") if p.stat().st_mtime >= started]
+        if new:  # with ONLY_MODEL = True nothing is measured, and an older table is not the result of this run
+            summary = max(new, key=lambda p: p.stat().st_mtime)
+            settings = summary.stem.split("_")[-1]
+            report["settings"], report["results"] = settings, results_table(summary)
+            shutil.copy(summary, folder / "summary.csv")
+            shutil.copy(out / f"learning_curves_{settings}.png", folder / "learning_curves.png")
     else:
         (out / "status.txt").write_text(f"{now()}  {report['state'].upper()}: see {folder}\n", encoding="utf-8")
     save_json(folder / "report.json", report)

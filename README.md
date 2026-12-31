@@ -197,14 +197,14 @@ There are two versions of the training notebook. The split, models and training 
 | Results | shared `GPS_Project/GPS_runs/` | `~/GPS_local/GPS_runs/`, on that computer only |
 | Also has | | time left, `status.txt`, learning curves, a report of every run |
 
-Both train experiment 15, the model that `predict_gps` uses. To train and compare all 15 experiments, set `EXPERIMENTS = []` in the first cell. If you change the training code in one, change it in the other too. Small differences between the two are expected, because GPUs round differently.
+Both train experiment 15, the model that `predict_gps` uses. To train and compare all 15 experiments, set `EXPERIMENTS = []` in the first cell. To create only the model, set `ONLY_MODEL = True` there: it takes 2 training runs instead of 22, and the error is not measured. If you change the training code in one, change it in the other too. Small differences between the two are expected, because GPUs round differently.
 
 **To get the model in use again**, `GPS_DATA/` must hold all the photos and `positions_by_hand.csv`. Step 2 compares them with `results/split.csv` and prints either `The same data as the model in use` or what is different. The settings id may still differ, because one photo exists twice, and Colab gives the second one a slightly different name.
 
 ### On Google Colab
 Open [`notebooks/train_gps_colab.ipynb`](https://colab.research.google.com/github/RennenGal/DL_GPS/blob/main/notebooks/train_gps_colab.ipynb) in Colab, choose a T4 GPU, then Runtime → Run all. It reads the original photos from `GPS_DATA/` directly, never changes them, and saves everything to `GPS_Project/GPS_runs/`. Only one person should run it at a time. Always open it with this link: a copy that was saved in Drive does not get later changes.
 
-Experiment 15 takes 22 training runs: 8 for the validation, 12 with a whole visit left out, and the 2 networks of the final model. On an RTX 4070 Laptop a run takes about 2.5 to 4.5 minutes. In full precision, which a T4 needs, it takes 8 to 16 minutes there, 4 to 5 hours in all. A T4 is slower than that GPU (not measured), so expect more. Every finished run is saved, so the training can be done in parts. Leave `RUN_FINAL_TEST` off: the test set is for one single check at the very end.
+Experiment 15 takes 22 training runs: 8 for the validation, 12 with a whole visit left out, and the 2 networks of the final model. On an RTX 4070 Laptop a run takes about 2.5 to 4.5 minutes. In full precision, which a T4 needs, it takes 8 to 16 minutes there, 4 to 5 hours in all, or about half an hour with `ONLY_MODEL = True`. A T4 is slower than that GPU (not measured), so expect more. Every finished run is saved, so the training can be done in parts. Leave `RUN_FINAL_TEST` off: the test set is for one single check at the very end.
 
 ### On your own computer
 1. Install PyTorch with CUDA from [pytorch.org](https://pytorch.org/get-started/locally/), then `pip install -r requirements.txt jupyterlab ipywidgets`.

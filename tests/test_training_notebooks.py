@@ -1,14 +1,19 @@
 """Checks on the two training notebooks: the wrong-GPS rules work, and Colab and local train the same way."""
 import ast
 import builtins
+import io
 import json
+import os
 import re
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
 import torch
+from tqdm import tqdm
 
 NOTEBOOKS = Path(__file__).resolve().parents[1] / "notebooks"
 NAMES = ["train_gps_colab.ipynb", "train_gps_local.ipynb"]
@@ -153,16 +158,68 @@ def test_both_notebooks_use_the_same_settings():
               "SQUARE_M", "CORRECTED", "CORRECTED_GPS", "HAND_FILE",
               "WIDE_CELL_M", "WIDE_HEAT_M", "RETAKE_S", "METHODS", "FRESH_ONLY", "LIGHT_REMOVED", "WITH_ASIDE", "UNSEEN",
               "FINAL_EXPERIMENT", "TUNED_EPOCHS", "TUNED_LR", "TUNED_COPIES", "TUNED_SEEDS", "TUNED", "BACKBONE", "TOKEN_SCALE",
-              "PLACE_WEIGHT", "EXPERIMENTS", "CHOSEN"]:
+              "PLACE_WEIGHT", "EXPERIMENTS", "CHOSEN", "ONLY_MODEL"]:
         assert colab[k] == local[k], f"{k} differs between the notebooks"
 
 
 @pytest.mark.parametrize("name", NAMES)
 def test_run_all_trains_the_model_in_use(name):
-    """Without a change in the settings, a teammate gets the model of predict_gps, and the test set stays locked."""
+    """Without a change in the settings, a teammate gets the model of predict_gps and its error, and the test set stays locked."""
     values = constants(name)
     assert ast.literal_eval(values["EXPERIMENTS"]) == [ast.literal_eval(values["FINAL_EXPERIMENT"])]
+    assert ast.literal_eval(values["ONLY_MODEL"]) is False
     assert ast.literal_eval(values["RUN_FINAL_TEST"]) is False
+
+
+def cell(name: str, cell_id: str) -> str:
+    """Source of one cell."""
+    cells = json.loads((NOTEBOOKS / name).read_text(encoding="utf-8"))["cells"]
+    return next("".join(c["source"]) for c in cells if c["id"] == cell_id)
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_only_the_model(name, tmp_path):
+    """ONLY_MODEL = True trains the two networks of the final model and nothing else. If the run is stopped in the second one,
+    the next start keeps the first."""
+    trained, stop_at, TRAINED = [], [1], {}
+
+    def train_predict(exp, tr, va, seed):
+        if seed in stop_at:
+            raise ConnectionError  # Colab disconnects
+        trained.append(seed)
+        TRAINED.update(experiment=exp, mean=torch.zeros(2), train_names=["a", "b"], train_positions=torch.zeros(2, 2),
+                       state_dict={"w": torch.tensor([float(seed)])}, tuned={"blocks": {"b": torch.ones(2)}})
+
+    exp = ast.literal_eval(constants(name)["FINAL_EXPERIMENT"])
+    space = {
+        "np": np, "pd": pd, "torch": torch, "json": json, "io": io, "time": time, "os": os, "tqdm": tqdm, "OUT": tmp_path,
+        "display": lambda *a, **k: SimpleNamespace(update=lambda *a, **k: None), "duration": str, "write_status": print,
+        "ONLY_MODEL": False, "CHOSEN": [exp], "FOLDS": ["fold1", "fold2"], "seeds": lambda e: [0, 1], "DINOV3": [""] * 3 + [exp],
+        "FINGERPRINT": "abc", "WITH_ASIDE": {exp}, "TUNED": {exp}, "TRAINED": TRAINED, "train_predict": train_predict,
+        "fold": np.array(["TRAIN", "fold1", "fold2", "TEST"]), "visit": np.array(["day 1", "day 1", "day 2", "day 2"]),
+        "meta": pd.DataFrame({"name": list("abcd")}), "train_indices": lambda held_out, aside: np.array([0, 1, 2]),
+    }
+    exec(functions(name)["save_atomic"], space)
+    (tmp_path / "models").mkdir()
+    train = cell(name, "c13")
+    train = train[train.index("runs = ") :]  # after the settings id
+    exec(train.splitlines()[0], space)
+    assert len(space["runs"]) == 4  # 2 folds x 2 random starts
+
+    space["ONLY_MODEL"] = True
+    for source in [train] + [cell(name, c) for c in ["local-curves"] * ("local" in name) + ["c15", "unseen-visit-code", "c17"]]:
+        exec(source, space)
+    assert trained == [] and not list(tmp_path.glob("*.*"))  # no table and no plot that could be taken for a result
+    with pytest.raises(ConnectionError):
+        exec(cell(name, "save-model-code"), space)
+    assert not (tmp_path / "gps_model.pt").exists() and len(list((tmp_path / "models").iterdir())) == 1
+    stop_at.clear()
+    exec(cell(name, "save-model-code"), space)
+    assert trained == [0, 1]
+    saved = torch.load(tmp_path / "gps_model.pt", weights_only=True)
+    assert [n["head"]["w"].item() for n in saved["networks"]] == [0, 1]
+    assert (saved["photos"], saved["settings"], saved["positions"].shape) == (2, "abc", (2, 2)) and "train_names" not in saved
+    assert not list((tmp_path / "models").iterdir())
 
 
 def test_both_notebooks_train_the_same_way():
