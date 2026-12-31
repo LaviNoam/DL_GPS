@@ -153,8 +153,16 @@ def test_both_notebooks_use_the_same_settings():
               "SQUARE_M", "CORRECTED", "CORRECTED_GPS", "HAND_FILE",
               "WIDE_CELL_M", "WIDE_HEAT_M", "RETAKE_S", "METHODS", "FRESH_ONLY", "LIGHT_REMOVED", "WITH_ASIDE", "UNSEEN",
               "FINAL_EXPERIMENT", "TUNED_EPOCHS", "TUNED_LR", "TUNED_COPIES", "TUNED_SEEDS", "TUNED", "BACKBONE", "TOKEN_SCALE",
-              "PLACE_WEIGHT"]:
+              "PLACE_WEIGHT", "EXPERIMENTS", "CHOSEN"]:
         assert colab[k] == local[k], f"{k} differs between the notebooks"
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_run_all_trains_the_model_in_use(name):
+    """Without a change in the settings, a teammate gets the model of predict_gps, and the test set stays locked."""
+    values = constants(name)
+    assert ast.literal_eval(values["EXPERIMENTS"]) == [ast.literal_eval(values["FINAL_EXPERIMENT"])]
+    assert ast.literal_eval(values["RUN_FINAL_TEST"]) is False
 
 
 def test_both_notebooks_train_the_same_way():

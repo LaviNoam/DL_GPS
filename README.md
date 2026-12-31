@@ -33,6 +33,7 @@ geoloc/
   drive.py          find the shared GPS_Project folder on a mounted Drive
   model.py          the trained model behind predict_gps
   gps_fix.py        corrected GPS positions of training photos (experiment 15)
+  same_data.py      is the data here the data that the model in use was trained on?
 scripts/
   quality_check.py  screen raw photos: missing GPS, blur, aspect, zoom
   build_dataset.py  raw photos -> dataset_root/{images, gt.csv, meta.csv}
@@ -196,12 +197,14 @@ There are two versions of the training notebook. The split, models and training 
 | Results | shared `GPS_Project/GPS_runs/` | `~/GPS_local/GPS_runs/`, on that computer only |
 | Also has | | time left, `status.txt`, learning curves, a report of every run |
 
-If you change the training code in one, change it in the other too. Small differences between the two are expected, because GPUs round differently.
+Both train experiment 15, the model that `predict_gps` uses. To train and compare all 15 experiments, set `EXPERIMENTS = []` in the first cell. If you change the training code in one, change it in the other too. Small differences between the two are expected, because GPUs round differently.
+
+**To get the model in use again**, `GPS_DATA/` must hold all the photos and `positions_by_hand.csv`. Step 2 compares them with `results/split.csv` and prints either `The same data as the model in use` or what is different. The settings id may still differ, because it also covers the names of the blurry photos, which the model never sees.
 
 ### On Google Colab
-Open [`notebooks/train_gps_colab.ipynb`](https://colab.research.google.com/github/RennenGal/DL_GPS/blob/main/notebooks/train_gps_colab.ipynb) in Colab, choose a T4 GPU, then Runtime → Run all. It reads the original photos from `GPS_DATA/` directly, never changes them, and saves everything to `GPS_Project/GPS_runs/`. Only one person should run it at a time.
+Open [`notebooks/train_gps_colab.ipynb`](https://colab.research.google.com/github/RennenGal/DL_GPS/blob/main/notebooks/train_gps_colab.ipynb) in Colab, choose a T4 GPU, then Runtime → Run all. It reads the original photos from `GPS_DATA/` directly, never changes them, and saves everything to `GPS_Project/GPS_runs/`. Only one person should run it at a time. Always open it with this link: a copy that was saved in Drive does not get later changes.
 
-Experiments 14 and 15 are the slow part: 20 training runs each. On an RTX 4070 Laptop a run takes about 90 seconds in experiment 14 and 2 to 3 minutes in experiment 15, which has more photos. Expect several times that on a T4 (not measured). Every finished run is saved.
+Experiment 15 takes 22 training runs: 8 for the validation, 12 with a whole visit left out, and the 2 networks of the final model. On an RTX 4070 Laptop a run takes 1.5 to 2.5 minutes, and about 5 minutes in full precision, which a T4 needs. A T4 is slower than that GPU (not measured), so expect several hours in all. Every finished run is saved, so the training can be done in parts. Leave `RUN_FINAL_TEST` off: the test set is for one single check at the very end.
 
 ### On your own computer
 1. Install PyTorch with CUDA from [pytorch.org](https://pytorch.org/get-started/locally/), then `pip install -r requirements.txt jupyterlab ipywidgets`.

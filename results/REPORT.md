@@ -425,7 +425,7 @@ Measured on the first photo list with a faster version of the training loop, so 
 - Experiments 14 and 15 look at similar training photos, so they need their positions. If the training photos change, the model file has to be saved again.
 - The far east of campus is still the weakest area, and night photos are still harder than day photos (16.6 and 9.4 m).
 - The error depends on having training photos nearby. When same-visit training photos within 10 m of a validation photo were removed, instead of 5 m, the error of experiment 9 rose from 18.8 to 21.1 m.
-- The local notebook was run in full on real photos (NVIDIA RTX 4070 Laptop, about 37 minutes, most of it for experiment 14). Experiment 15 was trained later with the code of the same notebook, without repeating the others. The Colab notebook has the same training code, but the new experiments were tested there only with made-up data on a CPU. Experiment 14 will be slower on Colab's T4, which has no fast half precision that DINOv3 can use.
+- The local notebook was run in full on real photos (NVIDIA RTX 4070 Laptop, about 37 minutes, most of it for experiment 14). Experiment 15 was trained later with the code of the same notebook, without repeating the others. The Colab notebook has the same training code, but experiments 8 to 15 have not been run on Colab itself. We rehearsed experiment 15 with that notebook on the same laptop, with the photos and files as they lie in the shared Drive, and in full precision, like on Colab's T4. It put the same 2,088 photos in the same parts, and the one validation run that was repeated gave 9.6 m (9.5 m before). Experiments 14 and 15 will be slower on a T4, which has no fast half precision that DINOv3 can use.
 
 ## Reproduce
 
