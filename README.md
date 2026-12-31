@@ -13,7 +13,7 @@ Final project for *Introduction to Deep Learning* (BGU).
 | Local metric coordinates | Trains in east/north metres around a fixed campus origin and converts back to lat/lon at the output | ✅ |
 | Retrieval baseline | DINOv2 embeddings, then nearest training images, then a kernel-weighted average of their GPS positions, then a residual correction head | ✅ experiments 3 and 5 |
 | Image ↔ GPS contrastive model (main method) | An image encoder and a location encoder trained to agree. Prediction scores a 1 m grid over the area, which also gives a probability heatmap | ❌ tested: 21 to 24 m, against 17.5 m for experiment 12 |
-| Heat-map model (used by `predict_gps`) | Scores every 6 m cell of campus from DINOv3 features. The last blocks of DINOv3 are trained on our photos, and the most similar training photos have a say | ✅ experiment 15, 12.6 m |
+| Heat-map model (used by `predict_gps`) | Scores every 6 m cell of campus from DINOv3 features. The last blocks of DINOv3 are trained on our photos, and the most similar training photos have a say | ✅ experiment 15, 12.0 m |
 | Geometric re-ranking | Re-ranks the retrieved images by keypoint matches that agree geometrically (SuperPoint + LightGlue) | 🚧 no clear gain with SIFT or DINOv3 matches; SuperPoint + LightGlue not tried yet |
 | Attention pooling | Learned attention over patch tokens, so the model weights buildings over people and cars | ❌ tested: no gain |
 | Night robustness | Real night photos plus synthetic low-light augmentation | ✅ experiments 8 to 15 |
@@ -111,7 +111,7 @@ It writes:
 To run the check directly on the Drive folder, open [`notebooks/quality_check.ipynb`](https://colab.research.google.com/github/RennenGal/DL_GPS/blob/main/notebooks/quality_check.ipynb) in Colab and choose Runtime → Run all.
 
 Nothing is ever deleted. Photos are only moved, keeping their sub-folders, and never onto an existing file:
-- `--blur-review` moves blurry photos into `GPS_DATA/blur_review/` for a person to check. Move any photo you want to keep back out. Photos still in `blur_review/` are skipped by later checks and left out of the dataset. The training notebooks never measure an error on them; only experiment 13 trains on them.
+- `--blur-review` moves blurry photos into `GPS_DATA/blur_review/` for a person to check. Move any photo you want to keep back out. Photos still in `blur_review/` are skipped by later checks and left out of the dataset. The training notebooks never measure an error on them; only experiments 13 and 15 train on them.
 - `--quarantine /path/to/GPS_DATA_rejected` moves every other rejected photo (no GPS, not 4:3, unreadable) out of the folder.
 
 ### Building the dataset
@@ -169,7 +169,7 @@ Near that latitude, 0.00001° of latitude is about 1.11 m and 0.00001° of longi
 
 ## Inference
 
-`predict_gps` needs one file that is not in git: `gps_model.pt` (about 265 MB). Step 8 of the training notebook saves it in `GPS_runs/`. Copy it to `checkpoints/gps_model.pt` in this folder, or set the environment variable `GPS_MODEL` to its path. The DINOv3 weights (about 1.2 GB) are downloaded from Hugging Face on the first call, so that call needs internet.
+`predict_gps` needs one file that is not in git: `gps_model.pt` (about 470 MB). Step 8 of the training notebook saves it in `GPS_runs/`. Copy it to `checkpoints/gps_model.pt` in this folder, or set the environment variable `GPS_MODEL` to its path. The DINOv3 weights (about 1.2 GB) are downloaded from Hugging Face on the first call, so that call needs internet.
 
 ```python
 import numpy as np
@@ -181,9 +181,9 @@ image = np.array(photo.convert("RGB"))                     # (H, W, 3) uint8 RGB
 lat, lon = predict_gps(image)                              # np.float32 array of shape (2,)
 ```
 
-It uses experiment 15: the average heat map of two networks (one per random seed), multiplied by a map of where the most similar training photos were taken. How similar two photos are is judged by features that change little with light and phone. It was trained on the photos outside the test set, without the blurry ones and those with a wrong GPS position that could not be corrected. The file holds the features and positions of those photos, but no images and no photo names. A photo takes about 0.1 s on an RTX 4070 Laptop GPU and 1.4 s on a CPU, after loading.
+It uses experiment 15: the average heat map of two networks (one per random seed), multiplied by a map of where the most similar training photos were taken. Places with few training photos get about the same say as places with many, and how similar two photos are is judged by features that change little with light and phone. It was trained on the photos outside the test set, without those with a wrong GPS position that could not be corrected. The file holds the features and positions of those photos, but no images and no photo names. A photo takes about 0.1 s on an RTX 4070 Laptop GPU and 1.0 s on a CPU, after loading.
 
-**Check.** On the 452 validation photos, each predicted by two networks that had not seen it and combined as in `predict_gps`, the mean error is 12.5 m. The training notebook gives 12.6 m, because it measures each network on its own instead of the average of both. These photos come from walks the model partly knows. When a whole visit was left out of training, the mean error was 16.0 m, so expect more than 12.5 m on a new day. On the photos of 30 December, before anything was trained on them, it was 15.0 m by day (148 photos) and 12.0 m at dusk and night (300). With the model before this one (experiment 14), photos reduced to 384–1600 px gave about the same error, and at 224 px it was 0.9 m higher (98 photos). The photo has to be upright: when the rotation stored in the photo was ignored, the error on 65 turned photos rose from 15.6 to 17.6 m.
+**Check.** On the 452 validation photos, each predicted by two networks that had not seen it and combined as in `predict_gps`, the mean error is 11.9 m. The training notebook gives 12.0 m, because it measures each network on its own instead of the average of both. These photos come from walks the model partly knows. When a whole visit was left out of training, the mean error was 15.5 m, so expect more than 11.9 m on a new day. On the photos of 30 December, before anything was trained on them, it was 14.0 m by day (148 photos) and 11.2 m at dusk and night (300). With experiment 14, photos reduced to 384–1600 px gave about the same error, and at 224 px it was 0.9 m higher (98 photos). The photo has to be upright: when the rotation stored in the photo was ignored, the error on 65 turned photos rose from 15.6 to 17.6 m.
 
 🚧 A demo script for running inference on the train, validation and test images is still to come.
 
@@ -199,16 +199,16 @@ There are two versions of the training notebook. The split, models and training 
 
 Both train experiment 15, the model that `predict_gps` uses. To train and compare all 15 experiments, set `EXPERIMENTS = []` in the first cell. If you change the training code in one, change it in the other too. Small differences between the two are expected, because GPUs round differently.
 
-**To get the model in use again**, `GPS_DATA/` must hold all the photos and `positions_by_hand.csv`. Step 2 compares them with `results/split.csv` and prints either `The same data as the model in use` or what is different. The settings id may still differ, because it also covers the names of the blurry photos, which the model never sees.
+**To get the model in use again**, `GPS_DATA/` must hold all the photos and `positions_by_hand.csv`. Step 2 compares them with `results/split.csv` and prints either `The same data as the model in use` or what is different. The settings id may still differ, because one photo exists twice, and Colab gives the second one a slightly different name.
 
 ### On Google Colab
 Open [`notebooks/train_gps_colab.ipynb`](https://colab.research.google.com/github/RennenGal/DL_GPS/blob/main/notebooks/train_gps_colab.ipynb) in Colab, choose a T4 GPU, then Runtime → Run all. It reads the original photos from `GPS_DATA/` directly, never changes them, and saves everything to `GPS_Project/GPS_runs/`. Only one person should run it at a time. Always open it with this link: a copy that was saved in Drive does not get later changes.
 
-Experiment 15 takes 22 training runs: 8 for the validation, 12 with a whole visit left out, and the 2 networks of the final model. On an RTX 4070 Laptop a run takes 1.5 to 2.5 minutes, and about 5 minutes in full precision, which a T4 needs. A T4 is slower than that GPU (not measured), so expect several hours in all. Every finished run is saved, so the training can be done in parts. Leave `RUN_FINAL_TEST` off: the test set is for one single check at the very end.
+Experiment 15 takes 22 training runs: 8 for the validation, 12 with a whole visit left out, and the 2 networks of the final model. On an RTX 4070 Laptop a run takes about 2.5 to 4.5 minutes. In full precision, which a T4 needs, it takes 8 to 13 minutes there, about 4 hours in all. A T4 is slower than that GPU (not measured), so expect more. Every finished run is saved, so the training can be done in parts. Leave `RUN_FINAL_TEST` off: the test set is for one single check at the very end.
 
 ### On your own computer
 1. Install PyTorch with CUDA from [pytorch.org](https://pytorch.org/get-started/locally/), then `pip install -r requirements.txt jupyterlab ipywidgets`.
-2. Download `GPS_DATA` from Drive to `GPS_local/GPS_DATA` in your home folder. Keep it outside the repository: our photos must not be published. Training also needs about 5 GB of free disk space for temporary files.
+2. Download `GPS_DATA` from Drive to `GPS_local/GPS_DATA` in your home folder. Keep it outside the repository: our photos must not be published. Training also needs about 7 GB of free disk space for temporary files.
 3. Run `jupyter lab notebooks/train_gps_local.ipynb` and choose Run → Run All Cells. If it stops, do the same again and it continues from the last saved step.
 
 To run without opening Jupyter, use this instead of step 3:
@@ -222,7 +222,7 @@ It starts the notebook again after a crash (up to 3 attempts) and writes `GPS_ru
 ### How it works
 **Split.** Campus is divided into 15 × 15 m squares. All photos of a square from one visit (one date, day or night) stay on the same side, whichever phone took them, because the team often photographed the same spot together. Same-visit photos within 5 m of a held-out photo are dropped from training. The split is balanced by area, day/night and phone: about 15% of the photos are a locked test set, and four folds take turns as validation data.
 
-**Experiments.** Average position, ResNet-50 + MLP, DINOv2 retrieval, DINOv2 + MLP, retrieval + learned residual, anchor regression, anchor regression + distance loss, DINOv3 + MLP trained with recoloured copies of the photos (colour, light, imitated night; never cropped or zoomed), the same without wrong GPS labels, its average with a heat-map model, a heat-map model alone with a wider target, the same without the day-night direction in the features, the same trained on the blurry photos too, a version that also trains the last blocks of DINOv3 and uses the most similar training photos, and that version with corrected positions, more photos, and a comparison of photos that ignores light and phone. In all but the last two the backbones are frozen, and features are computed once.
+**Experiments.** Average position, ResNet-50 + MLP, DINOv2 retrieval, DINOv2 + MLP, retrieval + learned residual, anchor regression, anchor regression + distance loss, DINOv3 + MLP trained with recoloured copies of the photos (colour, light, imitated night; never cropped or zoomed), the same without wrong GPS labels, its average with a heat-map model, a heat-map model alone with a wider target, the same without the day-night direction in the features, the same trained on the blurry photos too, a version that also trains the last blocks of DINOv3 and uses the most similar training photos, and that version with twice as many trained blocks, corrected positions, more photos, and a comparison of photos that ignores light and phone. In all but the last two the backbones are frozen, and features are computed once.
 
 **Old GPS positions.** While walking, a phone sometimes keeps writing its previous position into new photos. Experiments 9 to 14 leave a photo out of training when its phone had repeated the same position for more than 5 seconds. The photos are not deleted, and validation and test keep all of theirs, so the experiments stay comparable.
 
@@ -230,9 +230,11 @@ It starts the notebook again after a crash (up to 3 attempts) and writes `GPS_ru
 
 **Light and phone.** For many places we have photos from several visits or phones. Experiment 15 learns from them in two ways. In training, photos of one place are pulled together. After training, it learns which features differ between photos of one place, and those count less when a new photo is compared with the training photos.
 
+**Places with few photos.** The network has seen some places in many more photos than others, and expects new photos there. Experiment 15 takes part of that advantage out of its heat map (`equal_say` in `geoloc/model.py`).
+
 **Left and right.** The two sides of a courtyard can look like mirror images of each other. So the features of experiment 15 also say what is on the left and what is on the right of a photo. The photo is never cropped.
 
-**Blurry photos.** Photos set aside as blurry are never used for validation or test. Experiment 13 checked whether they help in training. They didn't, so the model used by `predict_gps` never saw them. The `aside` column of `split.csv` marks them.
+**Blurry photos.** Photos set aside as blurry are never used for validation or test. Experiment 13 checked whether they help in training, and at first they didn't. With the corrected positions of experiment 15 they do, a little, so it also learns from those whose position is right. The `aside` column of `split.csv` marks them.
 
 **A new day.** The notebook also leaves out one whole visit at a time (one date, day or night) and measures the error on it. This is harder than the usual validation, and closer to a photo taken on a new day.
 
@@ -269,9 +271,9 @@ The full report, with the split, every experiment and what changed: [`results/RE
 Experiments 1 to 14 were trained before the 448 photos of 30 December arrived, experiment 15 with them. The validation photos are the same for all.
 
 <!-- results:start -->
-Validation results, settings `6ae32835` and `7efc8b19`, collected 2026-12-31. Errors are averaged over the 452 validation photos of all folds and every seed.
+Validation results, settings `6ae32835` and `e7e8b9c7`, collected 2026-12-31. Errors are averaged over the 452 validation photos of all folds and every seed.
 
-Lowest mean error: **`15_dinov3_corrected_gps`**, 12.6 m.
+Lowest mean error: **`15_dinov3_corrected_gps`**, 12.0 m.
 
 | Experiment | Settings | Mean (m) | Median (m) | 90th pct (m) | < 5 m | < 10 m | < 20 m | Seed std (m) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -289,7 +291,7 @@ Lowest mean error: **`15_dinov3_corrected_gps`**, 12.6 m.
 | `12_dinov3_light_removed` | `6ae32835` | 17.5 | 14.8 | 31.2 | 9% | 27% | 68% | 0.1 |
 | `13_dinov3_blurry_too` | `6ae32835` | 17.4 | 14.5 | 31.8 | 8% | 28% | 66% | 0.0 |
 | `14_dinov3_tuned` | `6ae32835` | 16.9 | 14.2 | 31.3 | 8% | 33% | 70% | 0.1 |
-| `15_dinov3_corrected_gps` | `7efc8b19` | 12.6 | 9.3 | 25.8 | 18% | 54% | 84% | 0.1 |
+| `15_dinov3_corrected_gps` | `e7e8b9c7` | 12.0 | 8.6 | 26.1 | 21% | 58% | 85% | 0.0 |
 
 Split: TEST 248, TRAIN 1388, fold1 98, fold2 131, fold3 102, fold4 121, set aside 455 photos (see `results/split.csv`).
 
