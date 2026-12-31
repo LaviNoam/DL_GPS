@@ -254,7 +254,7 @@ It starts the notebook again after a crash (up to 3 attempts) and writes `GPS_ru
 | `summary_<id>.csv` | the validation results table | yes, as `results/validation_summary.csv` |
 | `FINAL_TEST.json` | the one-time final test score | yes (summary only), as `results/final_test.json` |
 
-After a run, copy the last three into the repo and refresh the [Results](#results) table with one command. Point `--runs` at `GPS_runs`: the Google Drive for desktop path, or a folder you downloaded those files into.
+After a run, copy the last three into the repo and refresh the [Results](#results) table with one command. Experiments that the run did not train keep their rows, if the validation photos are the same. Point `--runs` at `GPS_runs`: the Google Drive for desktop path, or a folder you downloaded those files into.
 
 ```bash
 python scripts/collect_results.py --runs "G:/My Drive/GPS_Project/GPS_runs"

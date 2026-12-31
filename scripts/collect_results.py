@@ -9,6 +9,8 @@ Only three small files from there belong in git:
     GPS_runs/FINAL_TEST.json     -> results/final_test.json  (summary only; once it exists)
 
 Photos, features and per-run files stay on Drive. Nothing on Drive is changed.
+Experiments that the run did not train keep their rows in the table, if the
+validation photos are the same.
 
 Usage (point --runs at GPS_runs: a Google Drive for desktop path, or a folder
 you downloaded those files into):
@@ -45,6 +47,30 @@ def pick_summary(runs: Path, settings_id: str | None) -> Path:
     if not found:
         raise FileNotFoundError(f"No summary_*.csv in {runs}: has the notebook finished step 6?")
     return found[-1]  # newest
+
+
+def read_rows(path: Path) -> list[dict]:
+    with open(path, newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+def validation_photos(split: Path) -> set[tuple[str, str]]:
+    """The validation photos in a split.csv, each with its fold."""
+    return {(r["name"], r["fold"]) for r in read_rows(split) if r["fold"].startswith("fold") and r.get("aside") != "True"}
+
+
+def all_experiments(rows: list[dict], sid: str, runs: Path, results: Path) -> list[dict]:
+    """The rows of this run, and those of the experiments it did not train from the table that is in the repository.
+
+    Errors on other validation photos can't be compared, so then only the rows of this run are left.
+    """
+    rows = [{**r, "settings": r.get("settings") or sid} for r in rows]
+    new, old = runs / "split.csv", results / "split.csv"
+    table = results / "validation_summary.csv"
+    if all(p.exists() for p in (new, old, table)) and validation_photos(new) == validation_photos(old):
+        trained = {r["experiment"] for r in rows}
+        rows += [r for r in read_rows(table) if r["experiment"] not in trained and r.get("settings")]
+    return rows
 
 
 def _fmt(value: str, percent: bool) -> str:
@@ -101,17 +127,19 @@ def collect(runs: Path, settings_id: str | None = None, results: Path = RESULTS,
     results.mkdir(exist_ok=True)
     summary = pick_summary(runs, settings_id)
     sid = summary.stem.removeprefix("summary_")
-    shutil.copyfile(summary, results / "validation_summary.csv")
-    with open(summary, newline="", encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
+    rows = all_experiments(read_rows(summary), sid, runs, results)
+    columns = dict.fromkeys(["experiment", "settings", *(c for r in rows for c in r)])  # every column once
+    with open(results / "validation_summary.csv", "w", newline="", encoding="utf-8") as f:
+        table = csv.DictWriter(f, columns, lineterminator="\n")
+        table.writeheader()
+        table.writerows(rows)
 
     counts: dict[str, int] = {}
     if (runs / "split.csv").exists():
         shutil.copyfile(runs / "split.csv", results / "split.csv")
-        with open(runs / "split.csv", newline="", encoding="utf-8") as f:
-            for r in csv.DictReader(f):
-                part = "set aside" if r.get("aside") == "True" else r["fold"]
-                counts[part] = counts.get(part, 0) + 1
+        for r in read_rows(runs / "split.csv"):
+            part = "set aside" if r.get("aside") == "True" else r["fold"]
+            counts[part] = counts.get(part, 0) + 1
 
     final = None
     if (runs / "FINAL_TEST.json").exists():

@@ -67,6 +67,23 @@ def test_experiments_from_two_runs(tmp_path):
     assert "| `1_mean` | `old11111` | 40.2 |" in text and "| `10_dinov3_combined` | `new22222` | 12.3 |" in text
 
 
+def test_a_run_of_one_experiment_keeps_the_others(tmp_path):
+    runs, readme = fake_runs(tmp_path, final=False)
+    res = tmp_path / "results"
+    collect(runs, "new22222", results=res, readme=readme)
+    (runs / "summary_one33333.csv").write_text(HEADER + "5_retrieval_residual,8.1,0.2,6.0,15.0,40.0,70.0,95.0,7,9\n")
+    out = collect(runs, "one33333", results=res, readme=readme)
+    text = readme.read_text(encoding="utf-8")
+    assert out["experiments"] == 3 and "settings `new22222` and `one33333`" in text
+    assert "| `1_mean` | `new22222` | 40.2 |" in text and "| `10_dinov3_combined` | `new22222` | 12.3 |" in text
+    assert "| `5_retrieval_residual` | `one33333` | 8.1 |" in text and "9.8" not in text  # trained again: only the new row
+
+    # With other validation photos the errors can't be compared, so the old rows go
+    (runs / "split.csv").write_text((runs / "split.csv").read_text().replace("b,fold1", "b,fold2"))
+    assert collect(runs, "one33333", results=res, readme=readme)["experiments"] == 1
+    assert "`1_mean`" not in readme.read_text(encoding="utf-8")
+
+
 def test_choose_summary_and_no_final_yet(tmp_path):
     runs, readme = fake_runs(tmp_path, final=False)
     out = collect(runs, "old11111", results=tmp_path / "results", readme=readme)
