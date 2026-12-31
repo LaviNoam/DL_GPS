@@ -204,7 +204,7 @@ Both train experiment 15, the model that `predict_gps` uses. To train and compar
 ### On Google Colab
 Open [`notebooks/train_gps_colab.ipynb`](https://colab.research.google.com/github/RennenGal/DL_GPS/blob/main/notebooks/train_gps_colab.ipynb) in Colab, choose a T4 GPU, then Runtime → Run all. It reads the original photos from `GPS_DATA/` directly, never changes them, and saves everything to `GPS_Project/GPS_runs/`. Only one person should run it at a time. Always open it with this link: a copy that was saved in Drive does not get later changes.
 
-Experiment 15 takes 22 training runs: 8 for the validation, 12 with a whole visit left out, and the 2 networks of the final model. On an RTX 4070 Laptop a run takes about 2.5 to 4.5 minutes. In full precision, which a T4 needs, it takes 8 to 13 minutes there, about 4 hours in all. A T4 is slower than that GPU (not measured), so expect more. Every finished run is saved, so the training can be done in parts. Leave `RUN_FINAL_TEST` off: the test set is for one single check at the very end.
+Experiment 15 takes 22 training runs: 8 for the validation, 12 with a whole visit left out, and the 2 networks of the final model. On an RTX 4070 Laptop a run takes about 2.5 to 4.5 minutes. In full precision, which a T4 needs, it takes 8 to 16 minutes there, 4 to 5 hours in all. A T4 is slower than that GPU (not measured), so expect more. Every finished run is saved, so the training can be done in parts. Leave `RUN_FINAL_TEST` off: the test set is for one single check at the very end.
 
 ### On your own computer
 1. Install PyTorch with CUDA from [pytorch.org](https://pytorch.org/get-started/locally/), then `pip install -r requirements.txt jupyterlab ipywidgets`.
