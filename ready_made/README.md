@@ -1,6 +1,6 @@
 # Our model together with a ready-made model
 
-A side test of 1 January 2027. **Not in use:** `predict_gps` does not need this folder, and the model in use did not change.
+An option that we tested on 1 January 2027. **Not in use:** the model of the project is experiment 15 alone. `predict_gps` does not need this folder.
 
 [Depth Anything 3](https://github.com/ByteDance-Seed/Depth-Anything-3) (ByteDance) gets several photos of one place and says where every camera stood relative to the others. It knows nothing about GPS or the campus. We show it the new photo together with the training photos that look most like it. Their positions are known, so its answer can be laid on the campus map. We also fine-tuned it on our own training photos.
 
@@ -22,7 +22,7 @@ Mean error in metres, before and after the fine-tuning. Validation: the usual 45
 - **Photos whose recorded position is right** (284 and 993): 5.4 and 7.7 m with all three, instead of 8.4 and 10.9 m.
 - **The fine-tuning** helps every version on both checks, by more than chance.
 - **Repeated:** an earlier full training of our model, without near-identical photos, gave the same gain (12.4 to 9.3 m and 15.0 to 12.6 m).
-- Our model was trained again for this test, with one random start per part. So on the visits it has 14.8 m here and 15.5 m in [`REPORT.md`](../results/REPORT.md).
+- The visits are not the same as in [`REPORT.md`](../results/REPORT.md): here they are the three large ones, with the evening of 30 December. That is why our model alone has 14.8 m here and 15.5 m there. It was trained again for this test, with one random start per part. The model in use has nearly the same error on these three visits, 14.9 m.
 - Time: the whole prediction with everything already loaded, on an RTX 4070 Laptop (8 GB) and on an Intel Core i7-13620H. Weight: all files, with the 1.2 GB of DINOv3.
 
 The three visits with all three versions, after the fine-tuning:
@@ -81,18 +81,10 @@ Without a ready-made model at prediction time: a small network of our own that l
 
 ## Run it again
 
-Needs the photos and results of the training notebook in `GPS_local`, and a folder with the downloaded model:
-
-```
-label_model_test/
-  code/           https://github.com/ByteDance-Seed/Depth-Anything-3
-  libs/           pip install --target libs einops omegaconf addict
-  weights_small/  model.safetensors of https://huggingface.co/depth-anything/DA3-SMALL
-  weights_base/   model.safetensors of https://huggingface.co/depth-anything/DA3-BASE
-  weights/        model.safetensors of https://huggingface.co/depth-anything/DA3-LARGE-1.1
-```
+Needs the photos and results of the training notebook in `GPS_local`. The first command downloads the ready-made model once (2.3 GB, outside the repository), in the version that we used:
 
 ```bash
+python -m ready_made.download ~/GPS_local/label_model_test
 python -m ready_made --data ~/GPS_local --da3 ~/GPS_local/label_model_test
 ```
 
@@ -100,8 +92,11 @@ About 8 hours on an RTX 4070 Laptop, more than half of it for Large. Finished st
 
 The numbers above were measured with the scripts of the test itself. This folder is the same method, written again so that it can be read. It was checked against them: the same groups of training photos, the same improved positions, the same answers of the ready-made model, the same start of the fine-tuning (120 steps) and the same errors (to 0.01 m). All steps were also run from start to end on 100 photos. The eight hours were not run a second time. One thing is simpler here, the choice of the training photos that are kept aside. It changes the errors by less than 0.05 m with every version.
 
+**On Colab:** the last section of [`train_gps_colab.ipynb`](../notebooks/train_gps_colab.ipynb) shows the results, and repeats the test with `RUN_READY_MADE = True`. It has not been tried there. Colab's T4 has no bfloat16, so the program uses full precision, which takes 2 to 4 times longer even on the RTX 4070 Laptop: expect more than a day on a T4, in several sessions. Single answers of the ready-made model then also differ a little, by about half a metre.
+
 | Step | File |
 |---|---|
+| 0. Downloading the ready-made model | `download.py` |
 | 1. Our model, trained once for every part that is left out | `prepare.py` |
 | 2. Groups of training photos, for learning the certainty | `groups.py` |
 | 3. Better positions for the fine-tuning | `places.py` |

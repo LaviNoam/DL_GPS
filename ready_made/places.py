@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from ready_made.common import TUNED_PARTS, Folders, Part, load_part, walks
+from ready_made.common import TUNED_PARTS, Folders, Part, load_part, walks, whole
 from ready_made.on_the_map import lay
 
 RANDOM, SHARED, MINUTES = 2.5, 4.5, 5  # error of a phone's position: on its own, shared with the photos before it (metres), for how long
@@ -67,7 +67,10 @@ def better_places(table: pd.DataFrame, part: Part, groups: dict, device: str = "
 def run(folders: Folders) -> None:
     table, groups = folders.table(), dict(np.load(folders.file("training", "large")))
     for name in TUNED_PARTS:
-        part = load_part(folders, name)
+        file, part = folders.file("places", name), load_part(folders, name)
+        if file.exists():
+            continue
         where = better_places(table, part, groups, "cuda" if torch.cuda.is_available() else "cpu")
-        np.savez(folders.file("places", name), where=where)
+        with whole(file) as f:
+            np.savez(f, where=where)
         print(f"{name}: positions of {len(where)} photos moved by {np.hypot(*(where - part.where).T).mean():.1f} m on average")

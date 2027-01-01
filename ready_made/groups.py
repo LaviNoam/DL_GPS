@@ -5,7 +5,7 @@ import numpy as np
 import torch
 
 from ready_made.cameras import Photos, cool_down, load, look
-from ready_made.common import PARTS, Folders, K, load_part, similarity, tuned_part, walks
+from ready_made.common import PARTS, Folders, K, load_part, similarity, tuned_part, walks, whole
 
 
 def look_at(net, photos: Photos, names: np.ndarray, rows: np.ndarray) -> dict[str, np.ndarray]:
@@ -32,7 +32,9 @@ def training_groups(folders: Folders, size: str) -> None:
     like[walk[used][:, None] == walk[final.train][None]] = -9
     nearest = np.argsort(-like, axis=1, kind="stable")[:, :K]
     net = load(folders.da3, size)
-    np.savez(file, **look_at(net, Photos(folders.data), table.name.to_numpy(), np.c_[used, final.train[nearest]]))
+    answers = look_at(net, Photos(folders.data), table.name.to_numpy(), np.c_[used, final.train[nearest]])
+    with whole(file) as f:
+        np.savez(f, **answers)
     print(f"{size}: {len(used)} groups of training photos", flush=True)
 
 
@@ -47,7 +49,9 @@ def new_photos(folders: Folders, size: str, tuned: bool) -> None:
         assert set(z["similar"].ravel()) <= set(z["train"]) and not set(z["new"]) & set(z["train"])
         photos = photos or Photos(folders.data)
         net = load(folders.da3, size, tuned=folders.file("tuned", size, tuned_part(part), end="pt") if tuned else None)
-        np.savez(file, **look_at(net, photos, table.name.to_numpy(), np.c_[z["new"], z["similar"]]))
+        answers = look_at(net, photos, table.name.to_numpy(), np.c_[z["new"], z["similar"]])
+        with whole(file) as f:
+            np.savez(f, **answers)
         del net
         torch.cuda.empty_cache()
         print(f"{size}, {'after' if tuned else 'before'} the fine-tuning: {part}, {len(z['new'])} photos", flush=True)

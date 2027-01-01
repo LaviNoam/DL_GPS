@@ -4,15 +4,18 @@ Everything that is learned here (certainty, missing directions) comes from the t
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import torch
 
 from geoloc.model import centre_of_map
 from ready_made.certainty import Certainty, adjust, learn, signs
-from ready_made.common import FOLDS, PARTS, VISITS, Folders, tuned_part
+from ready_made.common import FOLDS, PARTS, VISITS, Folders, tuned_part, whole
 from ready_made.on_the_map import Laid, lay
 
+RESULTS = Path(__file__).resolve().parents[1] / "results"  # of the repository: the errors and the costs that we measured
 GPS_NOISE = 5.0  # usual error of a recorded position, metres
 CELL = 6.0**2  # size of a cell of our heat map, square metres
 RUNS = (("base", "small"), ("large", "base", "small"))  # versions that are used together
@@ -117,6 +120,18 @@ def compare(rows: pd.DataFrame, versions: str, tuned: bool, check: str) -> dict:
     return {"check": check, "ready_made": versions, "fine_tuned": tuned, "photos": len(rows)} | {k: round(float(v), 3) for k, v in numbers.items()}
 
 
+def short_table(results: Path = RESULTS / "ready_made_model.csv") -> pd.DataFrame:
+    """One row per version: mean error in metres before and after its fine-tuning, seconds per photo and weight of all files."""
+    rows, costs = pd.read_csv(results), pd.read_csv(RESULTS / "ready_made_cost.csv").set_index("ready_made")
+    table = pd.DataFrame(index=costs.index)
+    for check, name in (("validation", "validation"), ("visits", "unseen visits")):
+        here = rows[rows.check == check]
+        for tuned, when in ((False, "before"), (True, "after")):
+            table[f"{name}, {when}"] = here[here.fine_tuned == tuned].set_index("ready_made")["mean"]
+        table.loc["our model alone", f"{name}, before"] = here.mean_ours.iloc[0]
+    return table.round(1).join(costs)
+
+
 def run(folders: Folders) -> pd.DataFrame:
     torch.set_num_threads(6)
     lines = []
@@ -129,5 +144,6 @@ def run(folders: Folders) -> pd.DataFrame:
                 done.add(versions)
                 lines += [compare(r, versions, tuned, check) for check, r in checks.items()]
     results = pd.DataFrame(lines)
-    results.to_csv(folders.file("results", end="csv"), index=False)
+    with whole(folders.file("results", end="csv")) as f:
+        f.write(results.to_csv(index=False).encode())
     return results

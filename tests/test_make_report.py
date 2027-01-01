@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import make_report as mr  # noqa: E402
 
 from geoloc.geo import en_to_latlon, latlon_to_en  # noqa: E402
+from ready_made.evaluate import RESULTS  # noqa: E402
 
 
 def photos(rows: list[tuple]) -> pd.DataFrame:
@@ -61,6 +62,17 @@ def test_visits_table_compares_the_same_photos(tmp_path):
     assert page.index("15_y") < page.index("14_x")  # the newest first
     assert "<td>90.0</td><td>–</td>" in page
     assert "<td>1</td><td>20.0</td><td>30.0</td>" in page.split('class="best"')[1]  # the last row: only what both measured
+
+
+def test_the_option_is_shown_with_its_numbers_and_not_as_the_model_in_use():
+    page = mr.ready_made_option()
+    assert "זה לא המודל הרשמי" in page
+    rows = pd.read_csv(RESULTS / "ready_made_model.csv").set_index(["check", "ready_made", "fine_tuned"])
+    lines = page.split("<tr class=")[1:]
+    assert len(lines) == len(mr.VERSIONS) and 'class="best"' in page and lines[0].startswith('"best"')  # the model in use stands out
+    for line, version in zip(lines[1:], list(mr.VERSIONS)[1:]):
+        means = [rows.loc[(check, version, tuned), "mean"] for check in ("validation", "visits") for tuned in (False, True)]
+        assert "".join(f"<td>{x:.1f}</td>" for x in means) in line
 
 
 def test_experiments_from_two_runs(tmp_path):

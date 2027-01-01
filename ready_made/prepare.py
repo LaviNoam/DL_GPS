@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -29,7 +30,7 @@ from geoloc.model import (
     patch_positions,
     similar_map,
 )
-from ready_made.common import FOLDS, PARTS, Folders, K
+from ready_made.common import FOLDS, PARTS, Folders, K, whole
 
 NOTEBOOK = Path(__file__).resolve().parents[1] / "notebooks" / "train_gps_local.ipynb"
 EXPERIMENT = "15_dinov3_corrected_gps"
@@ -62,7 +63,8 @@ def compass(data: Path, names) -> np.ndarray:
 
 def photo_table(nb: dict, data: Path) -> pd.DataFrame:
     """One row per photo, in the order of the notebook."""
-    from scripts.make_report import load_photos
+    sys.path.append(str(NOTEBOOK.parents[1] / "scripts"))  # Colab may have another package with the name "scripts"
+    from make_report import load_photos
 
     meta = nb["meta"]
     table = meta[["name", "phone", "time", "visit", "block", "east", "north"]].copy()
@@ -120,13 +122,22 @@ def ask(model: GpsModel, path: Path) -> tuple[np.ndarray, np.ndarray]:
     return combine_maps(heat, similar, model.how)[0].cpu().numpy(), nearest.cpu().numpy()
 
 
-def run(folders: Folders) -> None:
-    nb = run_notebook(folders.data)
-    table = photo_table(nb, folders.data)
-    table.to_csv(folders.file("photos", end="csv"), index=False)
-    np.save(folders.file("features", end="npy"), nb["TUNED_VIEWS"][:, 0].half().numpy())  # DINOv3 before our training
+def run(folders: Folders, nb: dict | None = None) -> None:
+    """nb: the variables of the training notebook if it is open, as on Colab. Otherwise its cells are run first."""
+    nb = nb or run_notebook(folders.data)
     train, where = used_for_training(nb, *left_out(nb, "final"))
-    np.savez(folders.file("ours", "final"), train=train, where=where, new=np.array([], dtype=int))
+    final = folders.file("ours", "final")
+    if not final.exists():
+        with whole(folders.file("photos", end="csv")) as f:
+            f.write(photo_table(nb, folders.data).to_csv(index=False).encode())
+        with whole(folders.file("features", end="npy")) as f:
+            np.save(f, nb["TUNED_VIEWS"][:, 0].half().numpy())  # DINOv3 before our training
+        with whole(final) as f:
+            np.savez(f, train=train, where=where, new=np.array([], dtype=int))
+    table, old = folders.table(), np.load(final)
+    now = (nb["meta"].name.tolist(), list(nb["fold"]), train.tolist())
+    if (table.name.tolist(), table.part.tolist(), old["train"].tolist()) != now or not np.allclose(old["where"], where, atol=0.01):
+        raise ValueError(f"The photos have changed since this test was started. To start again, move {final.parent} away.")
     for part in PARTS:
         file = folders.file("ours", part)
         if file.exists():
@@ -139,5 +150,6 @@ def run(folders: Folders) -> None:
         model = as_model(nb["TRAINED"])
         maps, nearest = zip(*(ask(model, nb["LOCAL"] / "images" / (n + ".jpg")) for n in table.name.to_numpy()[new]))
         cells = model.cells.cpu().numpy()
-        np.savez(file, train=train, where=where, new=new, map=np.stack(maps), similar=train[np.stack(nearest)], cells=cells)
+        with whole(file) as f:
+            np.savez(f, train=train, where=where, new=new, map=np.stack(maps), similar=train[np.stack(nearest)], cells=cells)
         print(f"{part}: our model learned from {len(train)} photos and was asked about {len(new)}", flush=True)

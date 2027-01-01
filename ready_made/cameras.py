@@ -20,6 +20,7 @@ import torch.nn.functional as F
 from PIL import Image
 
 from geoloc.model import MEAN, STD
+from ready_made.common import number_format
 
 WEIGHTS = {"small": "weights_small", "base": "weights_base", "large": "weights"}  # folders next to its program
 PHOTO = (378, 504)  # (width, height) of an upright photo inside the model, multiples of 14
@@ -52,7 +53,7 @@ def load(folder: Path, size: str, device: str = "cuda", tuned: Path | None = Non
         with torch.no_grad():
             for name, weight in learned.items():
                 layers[name].copy_(weight)
-    net.backbone.to(torch.bfloat16 if device == "cuda" else torch.float32)
+    net.backbone.to(number_format(device))
     return net.eval().to(device)
 
 
@@ -153,12 +154,11 @@ def look(net: nn.Module, photos: torch.Tensor) -> Cameras:
     from depth_anything_3.model.utils.transform import pose_encoding_to_extri_intri
 
     device = next(net.parameters()).device
-    half = device.type == "cuda"
+    form = number_format(device.type)
     x = ((photos.to(device).float() / 255) - MEAN.to(device)) / STD.to(device)
     height, width = x.shape[-2:]
-    with torch.autocast(device.type, dtype=torch.bfloat16, enabled=half):
-        x = x.to(torch.bfloat16) if half else x
-        features, _ = net.backbone(x, cam_token=None, export_feat_layers=[], ref_view_strategy="saddle_balanced")
+    with torch.autocast(device.type, dtype=torch.bfloat16, enabled=form == torch.bfloat16):
+        features, _ = net.backbone(x.to(form), cam_token=None, export_feat_layers=[], ref_view_strategy="saddle_balanced")
         direction, origin, sure = ray_map(net, features, height, width)
     with torch.autocast(device.type, enabled=False):
         _, lens = pose_encoding_to_extri_intri(net.cam_dec(features[-1][1].float()), (height, width))  # only for the first guess

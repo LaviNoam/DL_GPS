@@ -222,6 +222,41 @@ def test_only_the_model(name, tmp_path):
     assert not list((tmp_path / "models").iterdir())
 
 
+@pytest.mark.parametrize("name", NAMES)
+def test_the_option_only_shows_its_results(name, tmp_path, monkeypatch):
+    """Run all shows the results of the option with a ready-made model. It starts nothing, downloads nothing and writes nothing."""
+    order = [c["id"] for c in json.loads((NOTEBOOKS / name).read_text(encoding="utf-8"))["cells"]]
+    assert order.index("ready-made-code") > order.index("save-model-code")  # the model in use is complete before it
+    text = cell(name, "ready-made-text")
+    assert "not in use" in text.splitlines()[0]
+    from ready_made import __main__ as test
+
+    started, shown = [], []
+    monkeypatch.setattr(test, "in_notebook", lambda nb, data, da3: started.append((data, da3)))
+    space = {"OUT": tmp_path / "GPS_runs", "LOCAL": tmp_path / "work", "display": shown.append}
+    source = cell(name, "ready-made-code")
+    exec(source, space)
+    assert not started and not list(tmp_path.iterdir())
+    for version, when in (("our model alone", "before"), ("base", "after"), ("large+base+small", "after")):  # the text has the same numbers
+        assert " | {:.1f} m | {:.1f} m |\n".format(*(shown[0].loc[version, f"{c}, {when}"] for c in ("validation", "unseen visits"))) in text
+    if "colab" in name:
+        exec(source.replace("RUN_READY_MADE = False", "RUN_READY_MADE = True"), space)
+        assert started == [(tmp_path, tmp_path / "work" / "depth_anything_3")]  # the folder that holds GPS_DATA and GPS_runs
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_the_option_finds_what_it_needs_in_the_notebook(name):
+    """ready_made/prepare.py takes variables of the open notebook: nb["..."]."""
+    needed = set(re.findall(r'nb\["(\w+)"\]', (NOTEBOOKS.parent / "ready_made" / "prepare.py").read_text(encoding="utf-8"))) - {"cells"}
+    defined = set()
+    for c in json.loads((NOTEBOOKS / name).read_text(encoding="utf-8"))["cells"]:
+        if c["cell_type"] == "code" and "\n!" not in "\n" + "".join(c["source"]):
+            for node in ast.parse("".join(c["source"])).body:  # only what the notebook itself defines, not its functions
+                names = {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+                defined |= {node.name} if isinstance(node, ast.FunctionDef) else names
+    assert len(needed) > 12 and needed <= defined
+
+
 def test_both_notebooks_train_the_same_way():
     colab, local = (functions(n) for n in NAMES)
     same = ["assign_split", "train_indices", "seconds_since_gps_update", "load_view", "train_predict", "pick_copies",

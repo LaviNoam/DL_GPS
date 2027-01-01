@@ -34,6 +34,8 @@ from geoloc.quality import load_decisions  # noqa: E402
 FIRST_NEW = 8  # experiments numbered from here on are the improved version
 MAX_GPS_AGE_S = 5  # a position that a phone repeats for longer than this is old, as in the training notebooks
 ZONES = {"1 far west": "מערב רחוק", "2 west": "מערב", "3 centre": "מרכז", "4 east": "מזרח", "5 far east": "מזרח רחוק"}
+VERSIONS = {"our model alone": "המודל שלנו לבד, ניסוי 15 (המודל שבשימוש)", "small": "יחד עם הגרסה הקטנה", "base": "יחד עם הבינונית", "large": "יחד עם הגדולה",
+            "base+small": "יחד עם הבינונית והקטנה", "large+base+small": "יחד עם שלושתן"}
 esc = html.escape
 
 CSS = """
@@ -273,6 +275,39 @@ def unseen_visits(runs: Path, settings: str) -> str:
             f'<div class="card">{table(head, body, len(body) - 1)}</div>')
 
 
+def ready_made_option() -> str:
+    """The option that was tested and is not in use: our model together with a ready-made model (ready_made/README.md)."""
+    from ready_made.evaluate import RESULTS, short_table
+
+    wrap = lambda s: f'<span style="white-space:normal">{s}</span>'  # noqa: E731
+    tuning = '<bdi style="white-space:nowrap">fine-tuning</bdi>'
+    numbers, body = short_table(), []
+    for version, name in VERSIONS.items():
+        r = numbers.loc[version]
+        errors = ["–" if np.isnan(x) else f"{x:.1f}" for x in r.iloc[:4]]  # our model alone has no "after"
+        body.append([wrap(name), *errors, f"{r.seconds_gpu:g}", f"{r.seconds_processor:g}", f"{r.weight_gb:.1f}"])
+    rows = pd.read_csv(RESULTS / "ready_made_model.csv").query("ready_made == 'large+base+small' and fine_tuned").set_index("check")
+    best = [rows.loc[c] for c in ("validation", "visits")]
+    gain = [f"{-r.change_high:.1f} עד {-r.change_low:.1f}" for r in best]
+    near, near_ours = ([f"{100 * round(r[k] * r.photos) / r.photos:.0f}%" for r in best] for k in ("within_10m", "within_10m_ours"))
+    head = ["", *(f"{c} {w} (מ׳)" for c in ("validation", "סיבוב שלא נראה") for w in ("לפני", "אחרי")),
+            "שניות לתמונה, כרטיס מסך", "שניות לתמונה, מעבד בלבד", "משקל (GB)"]
+    return ('<h2 id="option">אופציה שנבדקה: המודל שלנו יחד עם מודל מוכן</h2>'
+            "<p><b>זה לא המודל הרשמי.</b> המודל שבשימוש נשאר ניסוי 15 לבד, וכל שאר המספרים בדוח הזה הם שלו. "
+            "האופציה מתועדת כאן עם התוצאות שלה, ועוד לא הוחלט אם להשתמש בה.</p>"
+            '<p>המודל המוכן, <span dir="ltr">Depth Anything 3</span>, לא מכיר את הקמפוס ולא יודע GPS. הוא מקבל את התמונה החדשה יחד עם 9 תמונות האימון שהכי דומות לה, '
+            "ואומר איפה עמדה כל מצלמה ביחס לאחרות. המיקומים של תמונות האימון ידועים, ולכן אפשר להניח את התשובה על המפה ולשלב אותה עם המפה של המודל שלנו. "
+            f"יש לו שלוש גרסאות, ואת כולן אימנו גם על תמונות האימון שלנו ({tuning}).</p>"
+            f"<p>השגיאה הממוצעת במטרים, לפני ואחרי ה-{tuning}:</p>"
+            f'<div class="card">{table([wrap(h) for h in head], body, 0)}</div>'
+            f"<p>עם שלוש הגרסאות, אחרי ה-{tuning}, השגיאה יורדת ב-{gain[0]} מטר ב-validation וב-{gain[1]} מטר בסיבובים שהמודל לא ראה (טווח של 95%). "
+            f"בתוך 10 מטר נמצאות {near[0]} ו-{near[1]} מהתמונות, במקום {near_ours[0]} ו-{near_ours[1]}. "
+            "במעבר בין בניינים 33, 34 ו-37 השגיאה דווקא גדלה ב-2 עד 4 מטר. תמונות ה-test לא נמדדו.</p>"
+            f"<p>בסיבובים נמדדו כאן רק שלושת הגדולים ({best[1].photos:,} תמונות), כולל הערב של 30.12, ולכן המספר של המודל שלנו לבד שונה מהטבלה הקודמת. "
+            'הזמנים נמדדו על כרטיס מסך <span dir="ltr">RTX 4070 Laptop (8 GB)</span> ועל מעבד <span dir="ltr">Intel Core i7-13620H</span>. המשקל הוא של כל הקבצים יחד. '
+            'השיטה, הקוד ומה שלא עזר: <span dir="ltr">ready_made/README.md</span> ב-Git.</p>')
+
+
 def second_check(runs: Path) -> str:
     """The second look for blurry photos: how many were found, and what they change (if it was measured)."""
     split = pd.read_csv(runs / "split.csv").set_index("name")
@@ -382,6 +417,7 @@ def build(runs: Path) -> str:
 <h2>כמה תמונות מאותרות בתוך כל מרחק</h2><p>ככל שהקו עולה מהר יותר, המודל מדויק יותר.</p><div class="card">{legend}{curve(series)}</div>
 <h2>איפה המודל חזק וחלש</h2><p>שגיאה ממוצעת של השיטה הטובה ביותר. בקבוצות עם מעט תמונות המספר פחות אמין.</p><div class="card">{table(group_head, groups)}</div>
 {unseen_visits(runs, settings)}
+{ready_made_option()}
 {second_check(runs)}
 <h2>איך הנתונים חולקו</h2>
 <p>{'שני הקודים משתמשים בדיוק באותה חלוקה, ולכן ההשוואה ביניהם הוגנת. ' if new else ''}תמונות מאותו סיבוב (תאריך + יום/לילה) באותו ריבוע של 15 מטר תמיד נשארות יחד. ארבעת חלקי ה-validation מתחלפים: בכל פעם אחד נמדד, והאחרים מצטרפים ל-train.

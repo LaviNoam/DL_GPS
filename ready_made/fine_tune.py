@@ -13,7 +13,7 @@ import torch.nn.functional as F
 
 from geoloc.model import MEAN, STD
 from ready_made.cameras import Photos, cool_down, load, to_ground
-from ready_made.common import Folders, K, load_part, similarity, walks
+from ready_made.common import Folders, K, load_part, number_format, similarity, walks, whole
 from ready_made.groups import look_at
 from ready_made.on_the_map import turned, wrap
 
@@ -121,7 +121,7 @@ def short_answer(net, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     """
     from depth_anything_3.model.utils.transform import pose_encoding_to_extri_intri
 
-    with torch.autocast("cuda", dtype=torch.bfloat16):
+    with torch.autocast("cuda", dtype=torch.bfloat16, enabled=number_format("cuda") == torch.bfloat16):
         features, _ = net.backbone(x, cam_token=None, export_feat_layers=[], ref_view_strategy="saddle_balanced")
     with torch.autocast("cuda", enabled=False):
         camera, _ = pose_encoding_to_extri_intri(net.cam_dec(features[-1][1].float()), x.shape[-2:])
@@ -204,8 +204,11 @@ def run(folders: Folders, size: str, name: str) -> None:
         compass = torch.tensor(np.radians(table.compass.to_numpy())[part.train], device="cuda", dtype=torch.float32)
         layers = train(net, size, photos, names[part.train], alike, np.where(learn)[0], where, compass)
         weights = dict(net.named_parameters())
-        torch.save({n: weights[n].detach().half().cpu() for n in layers}, file)
+        with whole(file) as f:
+            torch.save({n: weights[n].detach().half().cpu() for n in layers}, f)
         del net, weights
         torch.cuda.empty_cache()
     rows = np.c_[part.train[aside], part.train[alike[aside][:, :K]]]
-    np.savez(folders.file("aside", size, name), **look_at(load(folders.da3, size, tuned=file), photos, names, rows))
+    answers = look_at(load(folders.da3, size, tuned=file), photos, names, rows)
+    with whole(folders.file("aside", size, name)) as f:
+        np.savez(f, **answers)

@@ -1,9 +1,12 @@
 """Folders, parts and the comparison of photos: what all the steps share."""
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import reduce
 from pathlib import Path
+from typing import BinaryIO
 
 import numpy as np
 import pandas as pd
@@ -41,6 +44,21 @@ class Part:
     train: np.ndarray  # row numbers of the training photos
     where: np.ndarray  # their positions, metres east and north, as our model used them
     new: np.ndarray  # row numbers of the photos that are left out
+
+
+@contextmanager
+def whole(file: Path) -> Iterator[BinaryIO]:
+    """A file to write to. It gets its real name only when it is complete, so a stop can't leave half a file that looks finished."""
+    part = file.with_name(file.name + ".tmp")
+    with open(part, "wb") as f:
+        yield f
+    part.replace(file)
+
+
+def number_format(device: str) -> torch.dtype:
+    """bfloat16 on graphics cards that have it (RTX 30 series and newer), otherwise full precision, for example on Colab's T4."""
+    fast = device == "cuda" and torch.cuda.get_device_capability() >= (8, 0)
+    return torch.bfloat16 if fast else torch.float32
 
 
 def tuned_part(part: str) -> str:

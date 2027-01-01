@@ -368,17 +368,19 @@ Experiments 9 to 14 skip these photos in training (`MAX_GPS_AGE_S = 5`), and exp
 
 **To decide before the final test:** 66 of the 248 test photos also have an old position. The team should agree whether to report them separately before anyone runs step 7.
 
-## Together with a ready-made model (side test, not in use)
+## Option: together with a ready-made model (tested, not in use)
+
+The model in use stays experiment 15 alone. This section documents another option, which the team can still decide about.
 
 Depth Anything 3 gets a photo and the 9 training photos that look most like it, and says where every camera stood. Its answer is laid on the map and multiplied with our heat map. It comes in three sizes, and we fine-tuned each on our training photos. Mean error:
 
-| | Validation | Visit left out (three visits) | Seconds per photo, GPU / processor only |
+| | Validation | Visit left out (the three large ones, 1,605 photos) | Seconds per photo, GPU / processor only |
 |---|---:|---:|---:|
 | Experiment 15, trained again for this test | 12.0 m | 14.8 m | 0.07 / 1.1 |
 | With the medium size (Base) | 9.4 m | 12.6 m | 0.5 / 11 |
 | With all three sizes | 9.4 m | 12.4 m | 1.3 / 45 |
 
-Both gains are more than chance: 2.0 to 3.2 m on validation and 1.9 to 2.9 m on the visits with all three sizes (95% ranges). The test set was not used, and `predict_gps` has not changed. The method, all versions, what did not help and the code: [`ready_made/`](../ready_made/README.md).
+Both gains are more than chance: 2.0 to 3.2 m on validation and 1.9 to 2.9 m on the visits with all three sizes (95% ranges). The test set was not used, and `predict_gps` has not changed. The 15.5 m of experiment 15 above belong to other visits; on these three it has 14.9 m. The method, all versions, what did not help and the code: [`ready_made/`](../ready_made/README.md).
 
 ## Tried and left out
 

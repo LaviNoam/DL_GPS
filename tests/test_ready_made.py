@@ -1,12 +1,16 @@
-"""The logic of the side test with a ready-made model. Needs neither the photos nor the downloaded model."""
+"""The logic of the option with a ready-made model. Needs neither the photos nor the downloaded model."""
+import hashlib
+from functools import partial
+
 import numpy as np
 import pandas as pd
 import pytest
 import torch
 
+from ready_made import download, evaluate, prepare
 from ready_made.cameras import fit_cameras, to_ground
 from ready_made.certainty import adjust, learn
-from ready_made.common import Part, load_part
+from ready_made.common import Folders, Part, load_part, number_format, whole
 from ready_made.evaluate import combine, fill_compass
 from ready_made.fine_tune import group_loss, keep_aside
 from ready_made.on_the_map import lay, turned, wrap
@@ -166,3 +170,64 @@ def test_one_fine_tuning_leaves_out_all_four_folds(tmp_path):
     part = load_part(folders, "folds")
     assert part.train.tolist() == [4, 9, 14, 19] and part.where[:, 0].tolist() == [4, 9, 14, 19]
     assert sorted(part.new) == [i for i in range(20) if i % 5 != 4]
+
+
+def test_half_written_files_never_look_finished(tmp_path):
+    file = tmp_path / "answers.npz"
+    with pytest.raises(ConnectionError), whole(file) as f:
+        f.write(b"half")
+        raise ConnectionError  # Colab disconnects
+    assert not file.exists()
+    with whole(file) as f:
+        np.savez(f, a=np.arange(3))
+    assert np.load(file)["a"].tolist() == [0, 1, 2] and [x.name for x in tmp_path.iterdir()] == ["answers.npz"]
+
+
+def test_number_format_fits_the_graphics_card(monkeypatch):
+    for card, expected in (((8, 9), torch.bfloat16), ((7, 5), torch.float32)):  # an RTX 40 card and Colab's T4
+        monkeypatch.setattr(torch.cuda, "get_device_capability", lambda *a, card=card: card)
+        assert number_format("cuda") == expected
+    assert number_format("cpu") == torch.float32
+
+
+def test_a_download_is_kept_only_if_it_is_the_right_file(tmp_path, monkeypatch):
+    pages = tmp_path / "pages" / "DA3" / "resolve" / "v1"
+    pages.mkdir(parents=True)
+    (pages / "model.safetensors").write_bytes(b"weights")
+    monkeypatch.setattr(download, "PAGES", (tmp_path / "pages").as_uri())
+    target = tmp_path / "weights" / "model.safetensors"
+    for right in ("0" * 64, hashlib.sha256(b"weights").hexdigest()):
+        monkeypatch.setattr(download, "FILES", {"small": ("DA3", "v1", right)})
+        if right.startswith("0000"):
+            with pytest.raises(ValueError):
+                download.fetch(target, partial(download.weights, "small"))
+            assert not target.exists()
+        else:
+            download.fetch(target, partial(download.weights, "small"))
+    assert target.read_bytes() == b"weights"
+    download.fetch(target, lambda part: pytest.fail("it is there already"))
+
+
+def test_step_1_does_not_mix_two_lists_of_photos(tmp_path, monkeypatch):
+    """New photos change the row numbers in all files of the test, so it has to be started again in an empty folder."""
+    table = pd.DataFrame({"name": ["a", "b"], "visit": "v", "phone": "p", "part": ["TRAIN", "fold1"]})
+    monkeypatch.setattr(prepare, "photo_table", lambda nb, data: table)
+    monkeypatch.setattr(prepare, "left_out", lambda nb, part: (np.array([0]), np.array([1])))
+    monkeypatch.setattr(prepare, "used_for_training", lambda nb, train, new: (train, nb["EN"][train]))
+    monkeypatch.setattr(prepare, "PARTS", ())
+    nb = {"meta": table[["name"]], "fold": table.part.to_numpy(), "TUNED_VIEWS": torch.zeros(2, 1, 4), "EN": np.zeros((2, 2))}
+    folders = Folders(tmp_path, tmp_path)
+    prepare.run(folders, nb)
+    prepare.run(folders, nb)  # the same photos: goes on
+    for change in ({"fold": np.array(["TRAIN", "fold2"])}, {"EN": np.ones((2, 2))}):  # another split, a corrected position
+        with pytest.raises(ValueError, match="start again"):
+            prepare.run(folders, {**nb, **change})
+
+
+def test_table_of_results_in_short():
+    table = evaluate.short_table()
+    rows = pd.read_csv(evaluate.RESULTS / "ready_made_model.csv")
+    assert set(table.index) == {"our model alone", *rows.ready_made}
+    row = rows[(rows.check == "visits") & (rows.ready_made == "base") & rows.fine_tuned].iloc[0]
+    assert table.loc["base", "unseen visits, after"] == round(row["mean"], 1) and table.loc["base", "weight_gb"] > 0
+    assert table.drop(index="our model alone").notna().all(axis=None)

@@ -5,6 +5,7 @@ python -m ready_made --data ~/GPS_local --da3 ~/GPS_local/label_model_test
 from __future__ import annotations
 
 import argparse
+import gc
 import logging
 import subprocess
 import sys
@@ -19,8 +20,13 @@ def steps() -> list[str]:
 
 
 def run(step: str, folders: Folders) -> None:
+    import torch
+
     from ready_made import evaluate, fine_tune, groups, places, prepare
 
+    logging.disable(logging.INFO)  # the ready-made model reports every call
+    gc.collect()
+    torch.cuda.empty_cache()
     name, *words = step.split(":")
     if name == "prepare":
         prepare.run(folders)
@@ -37,6 +43,18 @@ def run(step: str, folders: Folders) -> None:
         print(evaluate.run(folders).query("check in ['validation', 'visits']").to_string(index=False))
 
 
+def in_notebook(nb: dict, data: Path, da3: Path) -> None:
+    """The whole test from the open training notebook, as on Colab. nb: its variables, so step 1 doesn't have to read the photos again."""
+    from ready_made import download, prepare
+
+    folders = Folders(data, da3)
+    download.run(da3)
+    prepare.run(folders, nb)
+    for step in steps()[1:]:
+        print("==", step, flush=True)
+        run(step, folders)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", type=Path, required=True, help="folder that holds GPS_DATA and GPS_runs")
@@ -44,7 +62,6 @@ def main() -> None:
     ap.add_argument("--step", choices=steps(), metavar="STEP", help="only this step: " + ", ".join(steps()))
     args = ap.parse_args()
     if args.step:
-        logging.disable(logging.INFO)  # the ready-made model reports every call
         run(args.step, Folders(args.data.expanduser().resolve(), args.da3.expanduser().resolve()))
         return
     for step in steps():  # each in a program of its own, so that the next one finds the graphics card empty
