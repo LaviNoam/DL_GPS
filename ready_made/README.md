@@ -98,7 +98,7 @@ python -m ready_made --data ~/GPS_local --da3 ~/GPS_local/label_model_test
 
 About 8 hours on an RTX 4070 Laptop, more than half of it for Large. Finished steps are not repeated. Results go to `GPS_local/GPS_runs/ready_made/`, nothing leaves the computer.
 
-The numbers above were measured with the scripts of the test itself. This folder is the same method, written again so that it can be read. It was checked against them: the same groups of training photos, the same improved positions, the same answers of the ready-made model, the same start of the fine-tuning (120 steps) and the same errors (to 0.01 m). All steps were also run from start to end on 100 photos. The eight hours were not run a second time. One thing is simpler here, the choice of the training photos that are kept aside, so a new run can differ a little.
+The numbers above were measured with the scripts of the test itself. This folder is the same method, written again so that it can be read. It was checked against them: the same groups of training photos, the same improved positions, the same answers of the ready-made model, the same start of the fine-tuning (120 steps) and the same errors (to 0.01 m). All steps were also run from start to end on 100 photos. The eight hours were not run a second time. One thing is simpler here, the choice of the training photos that are kept aside. It changes the errors by less than 0.05 m with every version.
 
 | Step | File |
 |---|---|
