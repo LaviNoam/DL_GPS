@@ -15,6 +15,7 @@ Final project for *Introduction to Deep Learning* (BGU).
 | Image ↔ GPS contrastive model (main method) | An image encoder and a location encoder trained to agree. Prediction scores a 1 m grid over the area, which also gives a probability heatmap | ❌ tested: 21 to 24 m, against 17.5 m for experiment 12 |
 | Heat-map model (used by `predict_gps`) | Scores every 6 m cell of campus from DINOv3 features. The last blocks of DINOv3 are trained on our photos, and the most similar training photos have a say | ✅ experiment 15, 12.0 m |
 | Geometric re-ranking | Re-ranks the retrieved images by keypoint matches that agree geometrically (SuperPoint + LightGlue) | 🚧 no clear gain with SIFT or DINOv3 matches; SuperPoint + LightGlue not tried yet |
+| Ready-made multi-view model (Depth Anything 3) | Sees the new photo together with the 9 most similar training photos, says where every camera stood, and has a say in the heat map | 🚧 side test, not in use: 9.4 m instead of 12.0 m on validation, see [`ready_made/`](ready_made/README.md) |
 | Attention pooling | Learned attention over patch tokens, so the model weights buildings over people and cars | ❌ tested: no gain |
 | Night robustness | Real night photos plus synthetic low-light augmentation | ✅ experiments 8 to 15 |
 | Multi-crop voting | Predicts from overlapping crops and combines them with a robust median, for robustness to occlusion | ❌ not used: we don't crop or zoom |
@@ -45,6 +46,7 @@ notebooks/
   quality_check.ipynb    run the quality check on the Drive folder
   train_gps_colab.ipynb  split, train and compare the models (Google Colab)
   train_gps_local.ipynb  the same training on your own computer with an NVIDIA GPU
+ready_made/         side test: our model together with a ready-made model. Not used by predict_gps, see its README.md
 results/            REPORT.md (all the experiments), results table, figures, split.csv, blur decisions
 checkpoints/        put gps_model.pt here (not in git, see Inference)
 predict.py          predict_gps(image) — the graded evaluation API

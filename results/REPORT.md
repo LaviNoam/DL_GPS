@@ -1,6 +1,6 @@
 # Model report: from the first experiments to now
 
-One technical log for all the model work so far: the data split, every experiment, what changed in the code, and what we tried and left out. Errors are distances in metres on 452 validation photos. The locked test set has not been used. Last updated 31 December 2026.
+One technical log for all the model work so far: the data split, every experiment, what changed in the code, and what we tried and left out. Errors are distances in metres on 452 validation photos. The locked test set has not been used. Last updated 1 January 2027.
 
 **Best model so far: experiment 15, `15_dinov3_corrected_gps`.** Mean error 12.0 m on validation and 15.5 m on a visit left out of training. `predict_gps` uses it. It is the network of experiment 14 with twice as many trained blocks, better positions, 448 new photos, features that tell left from right, and a comparison of photos that ignores light and phone: see [Experiment 15](#experiment-15-better-positions-new-photos-and-a-better-comparison).
 
@@ -367,6 +367,18 @@ Photos of the same view, taken on the same visit by two phones, show the effect 
 Experiments 9 to 14 skip these photos in training (`MAX_GPS_AGE_S = 5`), and experiment 15 corrects the positions it can. Nothing is deleted, and validation and test keep all of theirs, so the comparison with the older experiments is fair. On validation photos with a recent position, the error is 1.2 to 1.4 m lower than on all of them.
 
 **To decide before the final test:** 66 of the 248 test photos also have an old position. The team should agree whether to report them separately before anyone runs step 7.
+
+## Together with a ready-made model (side test, not in use)
+
+Depth Anything 3 gets a photo and the 9 training photos that look most like it, and says where every camera stood. Its answer is laid on the map and multiplied with our heat map. It comes in three sizes, and we fine-tuned each on our training photos. Mean error:
+
+| | Validation | Visit left out (three visits) | Seconds per photo, GPU / processor only |
+|---|---:|---:|---:|
+| Experiment 15, trained again for this test | 12.0 m | 14.8 m | 0.07 / 1.1 |
+| With the medium size (Base) | 9.4 m | 12.6 m | 0.5 / 11 |
+| With all three sizes | 9.4 m | 12.4 m | 1.3 / 45 |
+
+Both gains are more than chance: 2.0 to 3.2 m on validation and 1.9 to 2.9 m on the visits with all three sizes (95% ranges). The test set was not used, and `predict_gps` has not changed. The method, all versions, what did not help and the code: [`ready_made/`](../ready_made/README.md).
 
 ## Tried and left out
 
